@@ -174,16 +174,12 @@ class LibraryMetrics:
         """
         conn = sqlite3.connect(self.db_path)
         try:
-            # Try AI analysis first, fallback to tracks.genre
+            # Strict: require AI analysis genre only
             rows = conn.execute("""
-                SELECT genre, COUNT(*) as cnt
-                FROM (
-                    SELECT COALESCE(a.genre, t.genre) as genre
-                    FROM tracks t
-                    LEFT JOIN ai_analysis a ON t.id = a.track_id
-                    WHERE COALESCE(a.genre, t.genre) IS NOT NULL
-                )
-                GROUP BY genre
+                SELECT a.genre, COUNT(*) as cnt
+                FROM ai_analysis a
+                WHERE a.genre IS NOT NULL
+                GROUP BY a.genre
                 ORDER BY cnt DESC
                 LIMIT ?
             """, (top_n,)).fetchall()

@@ -32,6 +32,9 @@ class MusicAnalyzerApp(MusicPlayerWindow):
         # Track app start
         telemetry = get_telemetry()
         telemetry.track('app_start', {'version': '1.0.0'})
+
+        # Strict preflight: IA obligatoria, sin fallbacks (no auto-cierre)
+        self._strict_preflight()
     
     def add_analyzer_menus(self):
         """Add analyzer-specific menu items."""
@@ -154,6 +157,55 @@ class MusicAnalyzerApp(MusicPlayerWindow):
         
         dialog = QuickStartDialog(self)
         dialog.exec()
+
+    def _strict_preflight(self):
+        """Validación estricta de requisitos IA; informa y bloquea acciones, pero no cierra."""
+        try:
+            import os, sqlite3
+            from PyQt6.QtWidgets import QMessageBox
+            problems = []
+            # 1) API key
+            if not os.getenv('OPENAI_API_KEY'):
+                problems.append('OPENAI_API_KEY is not set')
+            # 2) OpenAI import
+            try:
+                import openai  # noqa: F401
+            except Exception as e:
+                problems.append(f'Python package "openai" not available: {e}')
+            # 3) ai_analysis table exists (init creates it, but verify)
+            try:
+                con = sqlite3.connect(str(self.database.db_path))
+                con.execute('SELECT 1 FROM ai_analysis LIMIT 1')
+                con.close()
+            except Exception:
+                # Try to create and re-check
+                try:
+                    con = sqlite3.connect(str(self.database.db_path))
+                    con.execute('''CREATE TABLE IF NOT EXISTS ai_analysis (
+                        track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                        genre TEXT, subgenre TEXT, mood TEXT, energy_profile TEXT,
+                        structure TEXT, lyrics_context TEXT, similar_tracks TEXT,
+                        analysis_date TEXT, ai_version TEXT, language TEXT,
+                        explicit INTEGER, era TEXT, year_estimate INTEGER,
+                        tags TEXT, quality_metrics TEXT, context_tags TEXT)''')
+                    con.commit(); con.close()
+                except Exception as e2:
+                    problems.append(f'Failed to ensure ai_analysis table: {e2}')
+
+            if problems:
+                msg = 'AI is mandatory and some requirements are missing:\n\n- ' + '\n- '.join(problems) + '\n\n' \
+                      + 'Fix them and then use “Re-run AI Metadata Enrichment” from each card or Tools.'
+                QMessageBox.critical(self, 'AI Preflight Failed', msg)
+                try:
+                    self.statusBar().showMessage('AI Preflight failed — see message for details', 8000)
+                except Exception:
+                    pass
+        except Exception:
+            # As a last resort, close to enforce strict policy
+            try:
+                QMessageBox.critical(self, 'AI Preflight Failed', 'Unexpected error during preflight checks.')
+            except Exception:
+                pass
     
     def setup_telemetry(self):
         """Setup telemetry based on config."""

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from PyQt6.QtWidgets import QApplication, QSplashScreen
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPixmap, QPainter, QLinearGradient, QColor, QFont
+from PyQt6.QtGui import QPixmap, QPainter, QLinearGradient, QColor, QFont, QPainterPath
 from dotenv import load_dotenv
 
 # Add src to path
@@ -34,43 +34,46 @@ class SplashScreen(QSplashScreen):
     def __init__(self):
         super().__init__()
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
-        
-        # Create splash pixmap
-        pixmap = QPixmap(600, 400)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        # Create circular splash pixmap
+        diameter = 420
+        pixmap = QPixmap(diameter, diameter)
         pixmap.fill(Qt.GlobalColor.transparent)
-        
+
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        # Draw gradient background
-        gradient = QLinearGradient(0, 0, 600, 400)
-        gradient.setColorAt(0, QColor("#030712"))
-        gradient.setColorAt(1, QColor("#1a1a2e"))
-        painter.fillRect(pixmap.rect(), gradient)
-        
-        # Draw logo
-        logo_rect = pixmap.rect().adjusted(0, -50, 0, -50)
-        painter.setPen(QColor("#00d4aa"))
-        font = QFont("Arial", 48, QFont.Weight.Bold)
+
+        # Circular gradient badge
+        path = QPainterPath()
+        path.addEllipse(0, 0, diameter, diameter)
+        gradient = QLinearGradient(0, 0, diameter, diameter)
+        gradient.setColorAt(0, QColor("#0b1220"))
+        gradient.setColorAt(1, QColor("#12243e"))
+        painter.fillPath(path, gradient)
+
+        # Inner ring
+        ring_color = QColor("#00d4aa")
+        ring_color.setAlpha(90)
+        painter.setPen(ring_color)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for r in (diameter-6, diameter-18):
+            painter.drawEllipse(3 + (diameter - r)//2, 3 + (diameter - r)//2, r-6, r-6)
+
+        # Logo initials
+        painter.setPen(QColor("#00e2b6"))
+        font = QFont("Arial", 72, QFont.Weight.Black)
         painter.setFont(font)
-        painter.drawText(logo_rect, Qt.AlignmentFlag.AlignCenter, "MP")
-        
-        # Draw title
-        title_rect = pixmap.rect().adjusted(0, 50, 0, 50)
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "MP")
+
+        # Small title below
         painter.setPen(QColor("#ffffff"))
-        font = QFont("Arial", 24, QFont.Weight.Light)
+        font = QFont("Arial", 16, QFont.Weight.DemiBold)
         painter.setFont(font)
-        painter.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, "MUSIC PRO")
-        
-        # Draw subtitle
-        subtitle_rect = pixmap.rect().adjusted(0, 100, 0, 100)
-        painter.setPen(QColor("#00d4aa"))
-        font = QFont("Arial", 12)
-        painter.setFont(font)
-        painter.drawText(subtitle_rect, Qt.AlignmentFlag.AlignCenter, "QT EDITION")
-        
+        painter.drawText(0, diameter//2 + 70, diameter, 40, Qt.AlignmentFlag.AlignHCenter, "Music Analyzer Pro")
         painter.end()
-        
+
         self.setPixmap(pixmap)
         self.show()
 
