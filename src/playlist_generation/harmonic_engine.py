@@ -1,7 +1,11 @@
 """
 Harmonic compatibility engine for Camelot Wheel and BPM matching.
+
+Optimized with caching and performance improvements for advanced playlist flows.
 """
 
+from functools import lru_cache
+from typing import List, Optional, Tuple
 from utils.music_keys import normalize_camelot
 
 
@@ -9,10 +13,13 @@ class HarmonicEngine:
     """Engine for harmonic and BPM compatibility calculations."""
     
     def __init__(self):
-        """Initialize the harmonic engine."""
-        pass
+        """Initialize the harmonic engine with caching."""
+        # Cache for compatibility calculations
+        self._compatibility_cache = {}
+        self._compatibles_cache = {}
     
-    def compatibles(self, camelot_key: str, mode: str = 'perfect_good') -> list[str]:
+    @lru_cache(maxsize=256)
+    def compatibles(self, camelot_key: str, mode: str = 'perfect_good') -> List[str]:
         """
         Get compatible keys based on Camelot Wheel rules.
         
@@ -181,3 +188,202 @@ class HarmonicEngine:
             return half_diff <= 10.0 or double_diff <= 10.0
         
         return False
+    
+    @lru_cache(maxsize=512)
+    def calculate_mix_compatibility(self, key1: str, key2: str, 
+                                     bpm1: float, bpm2: float) -> Tuple[float, bool, int, bool, str, str]:
+        """
+        Calculate comprehensive mix compatibility between two tracks.
+        
+        Optimized method for HAMMS v3.0 integration.
+        
+        Args:
+            key1: First track's Camelot key
+            key2: Second track's Camelot key
+            bpm1: First track's BPM
+            bpm2: Second track's BPM
+            
+        Returns:
+            Tuple of:
+            - compatibility_score: Overall score (0.0-1.0)
+            - bpm_compatible: Whether BPMs are compatible
+            - harmonic_distance: Distance on Camelot wheel
+            - energy_compatible: Placeholder for energy compatibility
+            - transition_type: Type of transition (standard/creative)
+            - optimal_transition: Suggested transition method
+        """
+        # Calculate harmonic compatibility
+        harm_score = self.compatibility_score(key1, key2) if key1 and key2 else 0.5
+        harm_distance = self._calculate_harmonic_distance(key1, key2) if key1 and key2 else 6
+        
+        # Calculate BPM compatibility
+        bpm_compat = self.bpm_compatible(bpm1, bpm2, 'flexible') if bpm1 and bpm2 else False
+        
+        # Determine transition type
+        if harm_distance <= 1 and bpm_compat:
+            transition_type = 'standard'
+            optimal_transition = 'beatmatch'
+        elif harm_distance <= 2:
+            transition_type = 'standard'
+            optimal_transition = 'phrase_match'
+        elif self._is_half_double_time(bpm1, bpm2):
+            transition_type = 'creative'
+            optimal_transition = 'tempo_shift'
+        elif harm_distance >= 4:
+            transition_type = 'creative'
+            optimal_transition = 'harmonic_jump'
+        else:
+            transition_type = 'standard'
+            optimal_transition = 'eq_swap'
+        
+        # Calculate overall compatibility score
+        bpm_score = 1.0 if bpm_compat else 0.5
+        overall_score = harm_score * 0.6 + bpm_score * 0.4
+        
+        # Energy compatibility placeholder (would need actual energy data)
+        energy_compatible = True
+        
+        return (overall_score, bpm_compat, harm_distance, 
+                energy_compatible, transition_type, optimal_transition)
+    
+    def _calculate_harmonic_distance(self, key1: str, key2: str) -> int:
+        """
+        Calculate the distance between two keys on the Camelot wheel.
+        
+        Args:
+            key1: First Camelot key
+            key2: Second Camelot key
+            
+        Returns:
+            Distance (0-6) on the wheel
+        """
+        # Normalize keys
+        k1 = normalize_camelot(key1)
+        k2 = normalize_camelot(key2)
+        
+        if not k1 or not k2:
+            return 6  # Maximum distance
+        
+        # Parse keys
+        num1 = int(k1[:-1])
+        letter1 = k1[-1]
+        num2 = int(k2[:-1])
+        letter2 = k2[-1]
+        
+        # Calculate numerical distance
+        num_dist = abs(num1 - num2)
+        if num_dist > 6:
+            num_dist = 12 - num_dist
+        
+        # Add penalty for different letters (unless same number = relative key)
+        if letter1 != letter2 and num_dist > 0:
+            num_dist += 1
+        
+        return min(6, num_dist)
+    
+    def _is_half_double_time(self, bpm1: float, bpm2: float) -> bool:
+        """
+        Check if two BPMs are in half-time or double-time relationship.
+        
+        Args:
+            bpm1: First BPM
+            bpm2: Second BPM
+            
+        Returns:
+            True if half/double time compatible
+        """
+        if not bpm1 or not bpm2:
+            return False
+        
+        # Check half-time (with 3% tolerance)
+        half_ratio = bpm2 / (bpm1 / 2)
+        if 0.97 <= half_ratio <= 1.03:
+            return True
+        
+        # Check double-time (with 3% tolerance)
+        double_ratio = bpm2 / (bpm1 * 2)
+        if 0.97 <= double_ratio <= 1.03:
+            return True
+        
+        return False
+    
+    @lru_cache(maxsize=128)
+    def get_camelot_neighbors(self, key: str, distance: int = 1) -> List[str]:
+        """
+        Get all keys within specified distance on Camelot wheel.
+        
+        Args:
+            key: Center Camelot key
+            distance: Maximum distance (1-6)
+            
+        Returns:
+            List of compatible keys within distance
+        """
+        key = normalize_camelot(key)
+        if not key:
+            return []
+        
+        neighbors = []
+        num = int(key[:-1])
+        letter = key[-1]
+        
+        # Add keys at specified distance
+        for d in range(0, distance + 1):
+            if d == 0:
+                neighbors.append(key)
+                # Add relative key
+                relative = 'B' if letter == 'A' else 'A'
+                neighbors.append(f"{num}{relative}")
+            else:
+                # Add keys at distance d
+                for direction in [-1, 1]:
+                    new_num = num + (d * direction)
+                    # Handle wrap-around
+                    if new_num < 1:
+                        new_num += 12
+                    elif new_num > 12:
+                        new_num -= 12
+                    neighbors.append(f"{new_num}{letter}")
+        
+        return list(set(neighbors))  # Remove duplicates
+    
+    def suggest_transition_bpm(self, from_bpm: float, to_bpm: float) -> float:
+        """
+        Suggest an intermediate BPM for smoother transitions.
+        
+        Args:
+            from_bpm: Starting BPM
+            to_bpm: Target BPM
+            
+        Returns:
+            Suggested intermediate BPM
+        """
+        if not from_bpm or not to_bpm:
+            return from_bpm or to_bpm or 128.0
+        
+        diff = abs(from_bpm - to_bpm)
+        
+        # If close enough, no intermediate needed
+        if diff <= from_bpm * 0.06:
+            return to_bpm
+        
+        # Check for half/double time
+        if self._is_half_double_time(from_bpm, to_bpm):
+            return to_bpm
+        
+        # Suggest intermediate BPM
+        if from_bpm < to_bpm:
+            # Going up: suggest 70% of the way
+            return from_bpm + (diff * 0.7)
+        else:
+            # Going down: suggest 30% of the way
+            return from_bpm - (diff * 0.3)
+    
+    def clear_cache(self):
+        """Clear all internal caches."""
+        self._compatibility_cache.clear()
+        self._compatibles_cache.clear()
+        # Clear LRU caches
+        self.compatibles.cache_clear()
+        self.calculate_mix_compatibility.cache_clear()
+        self.get_camelot_neighbors.cache_clear()

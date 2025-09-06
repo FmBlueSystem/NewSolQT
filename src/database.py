@@ -223,7 +223,7 @@ class MusicDatabase:
             self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_camelot ON tracks(camelot_key)')
             self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_bpm ON tracks(bpm)')
             
-            # Create ai_analysis table
+            # Create ai_analysis table with all required columns
             self.conn.execute('''
                 CREATE TABLE IF NOT EXISTS ai_analysis (
                     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -235,6 +235,10 @@ class MusicDatabase:
                     tags TEXT,
                     structure TEXT,
                     quality_metrics TEXT,
+                    context_tags TEXT,
+                    language TEXT,
+                    explicit INTEGER DEFAULT 0,
+                    energy_profile TEXT,
                     similar_tracks TEXT,
                     ai_version TEXT,
                     analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -244,6 +248,26 @@ class MusicDatabase:
             # Create indices for ai_analysis
             self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_genre ON ai_analysis(genre)')
             self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_mood ON ai_analysis(mood)')
+            
+            # Check and add missing columns to ai_analysis table
+            cursor = self.conn.execute('PRAGMA table_info(ai_analysis)')
+            ai_cols = {row[1] for row in cursor.fetchall()}
+            
+            if 'context_tags' not in ai_cols:
+                self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN context_tags TEXT')
+                logger.info("Added context_tags column to ai_analysis table")
+            
+            if 'language' not in ai_cols:
+                self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN language TEXT')
+                logger.info("Added language column to ai_analysis table")
+            
+            if 'explicit' not in ai_cols:
+                self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN explicit INTEGER DEFAULT 0')
+                logger.info("Added explicit column to ai_analysis table")
+            
+            if 'energy_profile' not in ai_cols:
+                self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN energy_profile TEXT')
+                logger.info("Added energy_profile column to ai_analysis table")
             
             # Check and add transition_score column to playlist_tracks if missing
             cursor = self.conn.execute('PRAGMA table_info(playlist_tracks)')
@@ -384,7 +408,9 @@ class MusicDatabase:
                 ('valence', 'REAL'),
                 ('acousticness', 'REAL'),
                 ('instrumentalness', 'REAL'),
-                ('tempo_stability', 'REAL')
+                ('tempo_stability', 'REAL'),
+                ('analysis_source', 'TEXT'),  # 'mixedinkey', 'hamms', or 'manual'
+                ('source_confidence', 'REAL')  # 0.95 for MixedInKey, 0.7 for calculated
             ]
 
             allowed_types = {'REAL', 'INTEGER', 'TEXT', 'BLOB'}

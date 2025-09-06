@@ -29,23 +29,30 @@ logger = setup_logger(__name__)
 
 
 class SplashScreen(QSplashScreen):
-    """Custom splash screen with gradient background"""
+    """Custom splash screen with circular gradient background"""
     
     def __init__(self):
         super().__init__()
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         
-        # Create splash pixmap
-        pixmap = QPixmap(600, 400)
+        # Create circular splash pixmap
+        size = 400  # Square size for circular splash
+        pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
         
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         
-        # Draw gradient background
-        gradient = QLinearGradient(0, 0, 600, 400)
-        gradient.setColorAt(0, QColor("#030712"))
-        gradient.setColorAt(1, QColor("#1a1a2e"))
+        # Draw circular gradient background
+        from PyQt6.QtGui import QRadialGradient, QPainterPath
+        gradient = QRadialGradient(size/2, size/2, size/2)
+        gradient.setColorAt(0, QColor("#1a1a2e"))
+        gradient.setColorAt(1, QColor("#030712"))
+        
+        # Create circular path
+        path = QPainterPath()
+        path.addEllipse(0, 0, size, size)
+        painter.setClipPath(path)
         painter.fillRect(pixmap.rect(), gradient)
         
         # Draw logo
@@ -72,6 +79,17 @@ class SplashScreen(QSplashScreen):
         painter.end()
         
         self.setPixmap(pixmap)
+        
+        # Make window circular by setting mask
+        from PyQt6.QtGui import QBitmap
+        mask = QBitmap(size, size)
+        mask.fill(Qt.GlobalColor.color0)
+        mask_painter = QPainter(mask)
+        mask_painter.setBrush(Qt.GlobalColor.color1)
+        mask_painter.drawEllipse(0, 0, size, size)
+        mask_painter.end()
+        self.setMask(mask)
+        
         self.show()
 
 

@@ -24,6 +24,10 @@ class MusicAnalyzerApp(MusicPlayerWindow):
         self.cluster_dock = None
         self.analytics_dock = None
         self.structure_dock = None
+        
+        # Perform preflight checks (informative only, not blocking)
+        self.run_preflight_checks()
+        
         self.add_analyzer_menus()
         
         # Initialize telemetry
@@ -32,6 +36,68 @@ class MusicAnalyzerApp(MusicPlayerWindow):
         # Track app start
         telemetry = get_telemetry()
         telemetry.track('app_start', {'version': '1.0.0'})
+    
+    def run_preflight_checks(self):
+        """
+        Run preflight checks for AI and other dependencies.
+        Informative only - shows warnings but doesn't block app startup.
+        """
+        import os
+        from utils.logger import setup_logger
+        logger = setup_logger(__name__)
+        
+        checks_passed = []
+        checks_failed = []
+        
+        # Check OpenAI API key
+        if os.getenv('OPENAI_API_KEY'):
+            checks_passed.append("✓ OpenAI API key configured")
+            logger.info("Preflight: OpenAI API key found")
+        else:
+            checks_failed.append("✗ OpenAI API key not set (AI enrichment will fail)")
+            logger.warning("Preflight: OpenAI API key not found - AI enrichment will not work")
+        
+        # Check OpenAI package
+        try:
+            import openai
+            checks_passed.append("✓ OpenAI package installed")
+            logger.info("Preflight: OpenAI package available")
+        except ImportError:
+            checks_failed.append("✗ OpenAI package not installed (pip install openai)")
+            logger.warning("Preflight: OpenAI package not installed")
+        
+        # Check database
+        try:
+            if self.database and self.database.conn:
+                checks_passed.append("✓ Database connection established")
+                logger.info("Preflight: Database connected")
+        except:
+            checks_failed.append("✗ Database connection failed")
+            logger.error("Preflight: Database connection failed")
+        
+        # Check mutagen for tag writing
+        try:
+            import mutagen
+            checks_passed.append("✓ Mutagen package installed (tag writing)")
+            logger.info("Preflight: Mutagen package available")
+        except ImportError:
+            checks_failed.append("✗ Mutagen not installed (tag writing will fail)")
+            logger.warning("Preflight: Mutagen package not installed")
+        
+        # Show preflight summary in console
+        if checks_failed:
+            logger.warning(f"Preflight checks: {len(checks_passed)} passed, {len(checks_failed)} failed")
+            for msg in checks_failed:
+                logger.warning(f"  {msg}")
+        else:
+            logger.info(f"Preflight checks: All {len(checks_passed)} checks passed")
+        
+        # Store results for potential UI display
+        self.preflight_results = {
+            'passed': checks_passed,
+            'failed': checks_failed,
+            'all_passed': len(checks_failed) == 0
+        }
     
     def add_analyzer_menus(self):
         """Add analyzer-specific menu items."""

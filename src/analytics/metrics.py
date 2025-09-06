@@ -164,7 +164,7 @@ class LibraryMetrics:
     
     def distribution_genre(self, top_n: int = 10) -> List[Tuple[str, int]]:
         """
-        Get top N genre distribution.
+        Get top N genre distribution (AI analysis only, no fallback).
         
         Args:
             top_n: Number of top genres to return
@@ -174,15 +174,11 @@ class LibraryMetrics:
         """
         conn = sqlite3.connect(self.db_path)
         try:
-            # Try AI analysis first, fallback to tracks.genre
+            # Use ONLY AI analysis genre data - no fallback to tracks.genre
             rows = conn.execute("""
                 SELECT genre, COUNT(*) as cnt
-                FROM (
-                    SELECT COALESCE(a.genre, t.genre) as genre
-                    FROM tracks t
-                    LEFT JOIN ai_analysis a ON t.id = a.track_id
-                    WHERE COALESCE(a.genre, t.genre) IS NOT NULL
-                )
+                FROM ai_analysis
+                WHERE genre IS NOT NULL
                 GROUP BY genre
                 ORDER BY cnt DESC
                 LIMIT ?

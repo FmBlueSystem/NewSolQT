@@ -125,7 +125,7 @@ class DBWriteWorker(QThread):
         with conn:
             conn.execute('''
                 INSERT OR REPLACE INTO hamms_advanced (
-                    file_id, vector_12d, spectral_features,
+                    track_id, vector_12d, spectral_features,
                     tempo_stability, harmonic_complexity, dynamic_range,
                     energy_curve, transition_points,
                     genre_cluster, ml_confidence

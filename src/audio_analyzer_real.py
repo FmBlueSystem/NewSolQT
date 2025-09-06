@@ -174,34 +174,6 @@ class RealAudioAnalyzer:
         except Exception as e:
             logger.error(f"Error analyzing audio: {e}")
             # Fallback to metadata if analysis fails
-            return self._fallback_features(file_path, metadata)
+            raise  # Re-raise the exception
     
-    def _fallback_features(self, file_path: str, metadata: Dict = None) -> Dict:
-        """Fallback when real analysis fails"""
-        print("  Using fallback features from metadata...")
-        
-        features = {
-            'file_path': file_path,
-            'bpm': 120.0,
-            'key': 'Am',
-            'energy': 0.5,
-            'energy_level': 5,
-            'danceability': 0.7,
-            'valence': 0.5,
-            'acousticness': 0.2,
-            'instrumentalness': 0.5,
-            'tempo_stability': 0.8,
-            'harmonic_complexity': 0.5,
-            'dynamic_range': 0.5,
-            'rhythmic_pattern': 0.5,
-            'spectral_centroid': 0.5
-        }
-        
-        if metadata:
-            if metadata.get('bpm'):
-                features['bpm'] = float(metadata['bpm'])
-            if metadata.get('key'):
-                features['key'] = metadata['key']
-            features.update({k: v for k, v in metadata.items() if v is not None})
-        
-        return features
+    

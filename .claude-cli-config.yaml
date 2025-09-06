@@ -1,0 +1,85 @@
+# Configuración para Music Analyzer Pro - Sistema de análisis modular
+analysis:
+  # Tamaño máximo de contexto por llamada (tokens)
+  max_context_size: 8000
+  
+  # Estrategia de división del código
+  chunk_strategy: "modular"
+  
+  # Pausa entre llamadas a Claude CLI (segundos)
+  pause_between_calls: 10
+  
+  # Máximo de issues por módulo antes de marcar como "needs_deep_review"
+  max_issues_per_module: 10
+  
+  # Patrones de archivos/carpetas a ignorar
+  ignored_patterns:
+    - "__pycache__/*"
+    - "*.pyc"
+    - ".env"
+    - "venv/*"
+    - "*.log"
+    - "coverage/*"
+    - ".pytest_cache/*"
+    - ".git/*"
+    - "tmp/*"
+    - "*.db"
+    - "*.sqlite"
+    - "AudioTest/*"
+    - "resources/audio/*"
+    - "*.mp3"
+    - "*.wav"
+    - "*.flac"
+    - "*.m4a"
+    - ".DS_Store"
+    - "docs/build/*"
+    - "dist/*"
+    - "build/*"
+    - "*.egg-info/*"
+  
+  # Patrones de archivos a analizar (específicos para MAP)
+  focus_patterns:
+    - "src/**/*.py"
+    - "src/ai_analysis/*.py"
+    - "src/audio/*.py"
+    - "src/ui/*.py"
+    - "src/ui/styles/*.py"
+    - "src/utils/*.py"
+    - "src/playlist_generation/*.py"
+    - "src/search/*.py"
+    - "src/analytics/*.py"
+    - "src/telemetry/*.py"
+    - "src/agents/*.py"
+    - "tests/**/*.py"
+    - "scripts/*.py"
+  
+  # Configuración de detección de módulos
+  module_detection:
+    by_folder: true
+    by_feature: true
+    by_file_pattern: true
+    max_size_per_module: 1000  # líneas de código
+    min_size_per_module: 10    # líneas de código
+
+# Configuración para el proceso de reparación
+repair:
+  max_fixes_per_session: 3
+  auto_commit: true
+  commit_message_format: "fix({module}): {issue_id} - {description}"
+  run_tests_after_fix: true
+  rollback_on_test_failure: true
+
+# Configuración de reportes
+reporting:
+  generate_markdown: true
+  generate_json: true
+  generate_html: false
+  include_code_snippets: false
+  max_snippet_lines: 10
+
+# Configuración de Claude CLI
+claude_cli:
+  model: "claude-3-opus-20240229"  # Ajusta según tu modelo
+  max_retries: 3
+  timeout_seconds: 300
+  temperature: 0.3  # Baja temperatura para análisis consistente

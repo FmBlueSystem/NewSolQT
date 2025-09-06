@@ -142,7 +142,7 @@ class StructureWidget(QWidget):
             row = self.db.conn.execute('''
                 SELECT energy_curve, transition_points
                 FROM hamms_advanced
-                WHERE file_id = ?
+                WHERE track_id = ?
             ''', (self.current_track_id,)).fetchone()
             
             if row and row[0]:  # Has energy_curve

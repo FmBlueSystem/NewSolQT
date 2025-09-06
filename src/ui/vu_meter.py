@@ -39,12 +39,12 @@ class VUMeterWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         
         # Decay timer for smooth falloff
-        self.decay_timer = QTimer()
+        self.decay_timer = QTimer(self)
         self.decay_timer.timeout.connect(self._decay_levels)
         self.decay_timer.start(50)  # 20 FPS update rate
         
         # Peak hold timer (decay of peak indicators)
-        self.peak_timer = QTimer()
+        self.peak_timer = QTimer(self)
         self.peak_timer.timeout.connect(self._decay_peaks)
         self.peak_timer.start(1500)  # Hold peaks for 1.5 seconds
 
@@ -259,3 +259,22 @@ class VUMeterWidget(QWidget):
         self.left_smooth = 0.0
         self.right_smooth = 0.0
         self.update()
+
+    def closeEvent(self, event):
+        try:
+            if hasattr(self, 'decay_timer') and self.decay_timer:
+                try:
+                    self.decay_timer.stop()
+                except Exception:
+                    pass
+                self.decay_timer.deleteLater()
+                self.decay_timer = None
+            if hasattr(self, 'peak_timer') and self.peak_timer:
+                try:
+                    self.peak_timer.stop()
+                except Exception:
+                    pass
+                self.peak_timer.deleteLater()
+                self.peak_timer = None
+        finally:
+            super().closeEvent(event)

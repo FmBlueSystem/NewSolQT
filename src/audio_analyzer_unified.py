@@ -21,7 +21,7 @@ class UnifiedAudioAnalyzer:
     
     def __init__(self):
         logger.info("Unified Audio Analyzer initialized")
-        logger.info("MixedInKey priority; Librosa fallback")
+        logger.info("MixedInKey priority - NO FALLBACKS")
         self.analysis_count = 0
     
     def analyze_file(self, file_path: str, metadata: Optional[Dict] = None) -> Dict[str, Any]:
@@ -90,13 +90,7 @@ class UnifiedAudioAnalyzer:
                     import librosa
                     y, sr = librosa.load(file_path, duration=120, sr=22050)
                 except ImportError:
-                    logger.warning("librosa not installed - using defaults")
-                    features.setdefault('bpm', 120.0)
-                    features.setdefault('key', 'C')
-                    features.setdefault('energy', 0.5)
-                    features.setdefault('energy_level', 5)
-                    features['source'] = 'Default'
-                    return features
+                    raise ImportError("librosa is required for analysis. Please install it to proceed.")
                 
                 # Calculate missing BPM
                 if 'bpm' not in features:
@@ -177,12 +171,7 @@ class UnifiedAudioAnalyzer:
                     
             except Exception as e:
                 logger.error(f"Analysis error: {e}")
-                # Provide defaults if analysis fails
-                features.setdefault('bpm', 120.0)
-                features.setdefault('key', 'C')
-                features.setdefault('energy', 0.5)
-                features.setdefault('energy_level', 5)
-                features['source'] = 'Default'
+                raise
         
         # Ensure all HAMMS dimensions have values
         features.setdefault('danceability', 0.7 if features.get('bpm', 120) > 100 else 0.5)

@@ -31,8 +31,10 @@ class MetadataViewer(QMainWindow):
         
         # Database path
         if db_path is None:
-            db_dir = Path.home() / '.music_player_qt'
-            self.db_path = db_dir / 'music_library.db'
+            # Use project-local database by default (consistent with MusicDatabase)
+            import os
+            project_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            self.db_path = project_dir / 'music_library.db'
         else:
             self.db_path = db_path
             
@@ -270,6 +272,8 @@ class MetadataViewer(QMainWindow):
         self.ai_genre_filter.addItem("All")
         self.ai_mood_filter = QComboBox()
         self.ai_mood_filter.addItem("All")
+        from PyQt6.QtWidgets import QCheckBox
+        self.conflicts_only_check = QCheckBox("Only conflicts (HAMMS)")
         apply_btn = QPushButton("Apply Filters")
         fl.addWidget(QLabel("Text:"))
         fl.addWidget(self.all_text_filter, 2)
@@ -279,6 +283,7 @@ class MetadataViewer(QMainWindow):
         fl.addWidget(self.ai_genre_filter, 1)
         fl.addWidget(QLabel("AI Mood:"))
         fl.addWidget(self.ai_mood_filter, 1)
+        fl.addWidget(self.conflicts_only_check)
         fl.addWidget(apply_btn)
         vbox.addLayout(fl)
         # Table
@@ -296,6 +301,7 @@ class MetadataViewer(QMainWindow):
         self.isrc_filter.returnPressed.connect(_apply)
         self.ai_genre_filter.currentIndexChanged.connect(_apply)
         self.ai_mood_filter.currentIndexChanged.connect(_apply)
+        self.conflicts_only_check.stateChanged.connect(lambda _: _apply())
         apply_btn.clicked.connect(_apply)
         return container
 
@@ -310,7 +316,7 @@ class MetadataViewer(QMainWindow):
             "Last Modified", "Play Count", "Rating",
             # AI fields
             "AI Genre", "AI Subgenre", "AI Mood", "AI Era", "AI Year", "AI Tags",
-            "AI Version", "AI Date"
+            "AI Version", "AI Date", "HAMMS Check"
         ]
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
@@ -371,10 +377,10 @@ class MetadataViewer(QMainWindow):
                 t.genre, t.year, t.release_date, t.track_number, t.duration,
                 t.bitrate, t.sample_rate, t.file_size, t.bpm, t.initial_key,
                 t.camelot_key, t.energy_level, t.comment, t.label, t.isrc,
-                t.date_added, t.last_modified, t.play_count, t.rating,
+                t.date_added, t.file_modified, t.play_count, t.rating,
                 a.genre AS ai_genre, a.subgenre AS ai_subgenre, a.mood AS ai_mood,
                 a.era AS ai_era, a.year_estimate AS ai_year, a.tags AS ai_tags,
-                a.ai_version, a.analysis_date
+                a.ai_version, a.analysis_date, a.hamms_validation AS ai_hamms_validation
             FROM tracks t
             LEFT JOIN ai_analysis a ON a.track_id = t.id
             ORDER BY t.date_added DESC
@@ -415,6 +421,17 @@ class MetadataViewer(QMainWindow):
                 return False
             if msel and msel != "All" and (row[27] or "") != msel:
                 return False
+            if self.conflicts_only_check.isChecked():
+                try:
+                    hv = row[-1]
+                    if not hv:
+                        return False
+                    import json as _json
+                    v = _json.loads(hv) if isinstance(hv, (str, bytes)) else hv
+                    if not isinstance(v, dict) or v.get('valid', True):
+                        return False
+                except Exception:
+                    return False
             return True
 
         filtered = [r for r in (self._all_meta_rows or []) if _match(r)]
@@ -437,6 +454,31 @@ class MetadataViewer(QMainWindow):
                             textv = str(val)
                     except Exception:
                         textv = str(val)
+                elif c == len(row) - 1:  # HAMMS Check (JSON)
+                    # Render ✓/✗ with tooltip
+                    textv = ""
+                    ok = "?"
+                    tooltip = ""
+                    try:
+                        v = json.loads(val) if isinstance(val, (str, bytes)) else val
+                        if isinstance(v, dict):
+                            valid = bool(v.get('valid', False))
+                            ok = "✓" if valid else "✗"
+                            errs = v.get('errors') or []
+                            tooltip = "\n".join(map(str, errs)) if errs else ("HAMMS consistent" if valid else "")
+                        else:
+                            ok = "?"
+                    except Exception:
+                        ok = "?"
+                    item = QTableWidgetItem(ok)
+                    if ok == "✓":
+                        item.setForeground(QColor(0, 200, 120))
+                    elif ok == "✗":
+                        item.setForeground(QColor(220, 60, 60))
+                    if tooltip:
+                        item.setToolTip(tooltip)
+                    self.all_meta_table.setItem(r, c, item)
+                    continue
                 else:
                     textv = str(val)
                 self.all_meta_table.setItem(r, c, QTableWidgetItem(textv))
@@ -535,11 +577,11 @@ class MetadataViewer(QMainWindow):
         """Load HAMMS analysis data"""
         print("🧬 Loading HAMMS data...")
         cursor = conn.execute("""
-            SELECT h.file_id, t.title, t.artist, h.vector_12d,
+            SELECT h.track_id, t.title, t.artist, h.vector_12d,
                    h.tempo_stability, h.harmonic_complexity, 
                    h.dynamic_range, h.ml_confidence
             FROM hamms_advanced h
-            INNER JOIN tracks t ON h.file_id = t.id
+            INNER JOIN tracks t ON h.track_id = t.id
             WHERE h.vector_12d IS NOT NULL
         """)
         
@@ -597,7 +639,7 @@ class MetadataViewer(QMainWindow):
                    h.harmonic_complexity, h.dynamic_range,
                    t.date_added, t.file_path, h.spectral_features
             FROM tracks t
-            LEFT JOIN hamms_advanced h ON t.id = h.file_id
+            LEFT JOIN hamms_advanced h ON t.id = h.track_id
             ORDER BY t.date_added DESC
         """)
         

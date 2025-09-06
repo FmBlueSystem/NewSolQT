@@ -110,6 +110,7 @@ class HAMMSAnalyzer:
                 transition_points TEXT,
                 genre_cluster INTEGER,
                 ml_confidence REAL,
+                source_confidence REAL,  -- 0.95 for MixedInKey, 0.7 for calculated
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (file_id) REFERENCES tracks(id) ON DELETE CASCADE
             )
@@ -340,6 +341,96 @@ class HAMMSAnalyzer:
         }
         
         return genre_dynamics.get(genre, 0.5)
+    
+    def normalize_mixedinkey_data(self, metadata: Dict) -> Dict:
+        """
+        Normalize MixedInKey data to HAMMS format
+        
+        Args:
+            metadata: Raw metadata containing MixedInKey tags
+            
+        Returns:
+            Normalized data suitable for HAMMS analysis
+        """
+        result = {}
+        
+        # Extract and validate BPM
+        bpm = metadata.get('BPM')
+        if bpm:
+            try:
+                bpm_float = float(bpm)
+                # Validate and adjust for half-time/double-time
+                genre_hint = metadata.get('genre', '')
+                result['bpm'] = self._validate_mixedinkey_bpm(bpm_float, genre_hint)
+            except (ValueError, TypeError):
+                result['bpm'] = 120.0
+        
+        # Extract and convert Camelot key
+        camelot_key = metadata.get('INITIALKEY')
+        if camelot_key:
+            camelot_upper = str(camelot_key).strip().upper()
+            if self._is_camelot(camelot_upper):
+                result['camelot'] = camelot_upper
+                result['key'] = self.CAMELOT_TO_KEY.get(camelot_upper, 'Am')
+            else:
+                # Try to interpret as standard key
+                result['key'] = str(camelot_key)
+                result['camelot'] = self._to_camelot(result['key'])
+        
+        # Extract and normalize energy (1-10 scale to 0.0-1.0)
+        energy = metadata.get('ENERGYLEVEL')
+        if energy:
+            try:
+                energy_int = int(energy)
+                result['energy'] = np.clip(energy_int / 10.0, 0.0, 1.0)
+            except (ValueError, TypeError):
+                result['energy'] = 0.5
+        
+        # Add source confidence for MixedInKey data
+        if 'bpm' in result or 'key' in result or 'energy' in result:
+            result['analysis_source'] = 'mixedinkey'
+            result['source_confidence'] = 0.95
+        
+        return result
+    
+    def _validate_mixedinkey_bpm(self, bpm: float, genre: str = '') -> float:
+        """
+        Validate and adjust BPM from MixedInKey for half-time/double-time
+        
+        Args:
+            bpm: Original BPM value
+            genre: Genre hint for context
+            
+        Returns:
+            Validated BPM in standard range
+        """
+        # Handle extreme BPM values
+        if bpm < 60:
+            # Very slow, likely half-time notation
+            return bpm * 2
+        elif bpm > 200:
+            # Very fast, likely double-time notation
+            return bpm / 2
+        
+        # Genre-specific adjustments
+        genre_lower = genre.lower() if genre else ''
+        
+        # Drum & Bass often written in half-time (85 BPM = 170 BPM)
+        if 70 <= bpm <= 90 and ('drum' in genre_lower and 'bass' in genre_lower):
+            return bpm * 2
+        
+        # Dubstep often written in double-time (140-170 BPM = 70-85 BPM)
+        if 140 <= bpm <= 170 and 'dubstep' in genre_lower:
+            return bpm / 2
+        
+        # Trap can be either, check for typical ranges
+        if 'trap' in genre_lower:
+            if 60 <= bpm <= 80:
+                return bpm * 2  # Likely half-time
+            elif 140 <= bpm <= 160:
+                return bpm / 2  # Likely double-time
+        
+        return bpm
     
     def calculate_similarity(self, vector1: np.ndarray, vector2: np.ndarray) -> Dict:
         """

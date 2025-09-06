@@ -11,7 +11,12 @@ import numpy as np
 def verify_hamms():
     """Verify HAMMS vectors in database"""
     
-    db_path = Path.home() / '.music_player_qt' / 'music_library.db'
+    # Prefer project-local DB; fallback to HOME
+    import os
+    project_dir = Path(os.path.dirname(os.path.abspath(__file__)))
+    db_path = project_dir / 'music_library.db'
+    if not db_path.exists():
+        db_path = Path.home() / '.music_player_qt' / 'music_library.db'
     
     if not db_path.exists():
         print("❌ Database not found")
@@ -27,7 +32,7 @@ def verify_hamms():
     cursor = conn.execute("""
         SELECT t.id, t.title, t.artist, t.bpm, t.initial_key, t.energy_level, h.vector_12d
         FROM tracks t
-        LEFT JOIN hamms_advanced h ON t.id = h.file_id
+        LEFT JOIN hamms_advanced h ON t.id = h.track_id
         ORDER BY t.id
     """)
     
@@ -87,7 +92,7 @@ def verify_hamms():
             COUNT(h.vector_12d) as with_hamms,
             COUNT(CASE WHEN t.initial_key LIKE '%A' OR t.initial_key LIKE '%B' THEN 1 END) as mixedinkey
         FROM tracks t
-        LEFT JOIN hamms_advanced h ON t.id = h.file_id
+        LEFT JOIN hamms_advanced h ON t.id = h.track_id
     """)
     
     total, with_hamms, mixedinkey = cursor.fetchone()

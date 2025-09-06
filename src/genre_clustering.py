@@ -31,8 +31,10 @@ class GenreClusterer:
             n_clusters: Number of genre clusters to create
         """
         if db_path is None:
-            db_dir = Path.home() / '.music_player_qt'
-            db_path = db_dir / 'music_library.db'
+            # Use project-local database by default for consistency
+            import os
+            project_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            db_path = project_dir / 'music_library.db'
         
         self.db_path = db_path
         self.n_clusters = n_clusters
@@ -52,7 +54,7 @@ class GenreClusterer:
         """
         conn = sqlite3.connect(str(self.db_path))
         cursor = conn.execute("""
-            SELECT file_id, vector_12d 
+            SELECT track_id, vector_12d 
             FROM hamms_advanced 
             WHERE vector_12d IS NOT NULL
         """)
@@ -236,7 +238,7 @@ class GenreClusterer:
             conn.execute("""
                 UPDATE hamms_advanced
                 SET genre_cluster = ?
-                WHERE file_id = ?
+                WHERE track_id = ?
             """, (int(cluster_id), track_id))
         
         conn.commit()
@@ -309,7 +311,7 @@ class GenreClusterer:
         cursor = conn.execute("""
             SELECT t.id, t.title, t.artist, t.bpm, t.initial_key, t.energy_level
             FROM tracks t
-            JOIN hamms_advanced h ON t.id = h.file_id
+            JOIN hamms_advanced h ON t.id = h.track_id
             WHERE h.genre_cluster = ?
             ORDER BY t.artist, t.title
         """, (cluster_id,))

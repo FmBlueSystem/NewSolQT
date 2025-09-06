@@ -431,17 +431,50 @@ class AlbumCard(QFrame):
         """Show or hide a small status badge on the top-left (e.g., 'Queued', 'Analyzing…')."""
         try:
             from PyQt6.QtWidgets import QLabel
+            from PyQt6.QtCore import QPropertyAnimation, QRect
+            
+            # Clear any existing animation
+            if hasattr(self, '_status_animation'):
+                self._status_animation.stop()
+                self._status_animation = None
+            
             if status is None or status == "":
                 if self._status_chip:
                     self._status_chip.hide()
                     self._status_chip.deleteLater()
                     self._status_chip = None
                 return
+            
             if not self._status_chip:
                 self._status_chip = QLabel(self)
                 self._status_chip.setStyleSheet("""
                     QLabel { background: rgba(0, 0, 0, 160); color: #ffffff; padding: 2px 6px; border-radius: 8px; font-size: 10px; }
                 """)
+            
+            # Add spinning dots animation for AI enriching status
+            if "AI enriching" in status:
+                self._status_text = "AI enriching"
+                self._dots_count = 0
+                
+                def update_dots():
+                    if self._status_chip and not self._status_chip.isHidden():
+                        self._dots_count = (self._dots_count + 1) % 4
+                        dots = "." * self._dots_count
+                        self._status_chip.setText(f"{self._status_text}{dots}")
+                        self._status_chip.adjustSize()
+                
+                # Create timer for animated dots
+                if not hasattr(self, '_dots_timer'):
+                    from PyQt6.QtCore import QTimer
+                    self._dots_timer = QTimer(self)
+                    self._dots_timer.timeout.connect(update_dots)
+                self._dots_timer.start(500)  # Update every 500ms
+            else:
+                # Stop dots animation for other statuses
+                if hasattr(self, '_dots_timer'):
+                    self._dots_timer.stop()
+                self._status_chip.setText(status)
+            
             self._status_chip.setText(status)
             self._status_chip.adjustSize()
             self._status_chip.move(8, 8)
@@ -526,6 +559,11 @@ class AlbumCard(QFrame):
         full_analysis = QAction("Full Reanalysis (All Features)", self)
         full_analysis.triggered.connect(lambda: main_window.full_reanalysis_async(file_path, source_card=self))
         menu.addAction(full_analysis)
+        
+        # Re-run AI Metadata Enrichment action
+        rerun_ai = QAction("Re-run AI Metadata Enrichment", self)
+        rerun_ai.triggered.connect(lambda: main_window.rerun_ai_enrichment(file_path, source_card=self))
+        menu.addAction(rerun_ai)
 
         menu.addSeparator()
 
@@ -1026,6 +1064,12 @@ class MusicPlayerWindow(QMainWindow):
         
         clear_cache_action = tools_menu.addAction('Clear Cache')
         clear_cache_action.triggered.connect(self.clear_cache)
+        
+        tools_menu.addSeparator()
+        
+        # AI Enrichment batch action
+        ai_enrich_action = tools_menu.addAction('Re-run AI Enrichment (Library)')
+        ai_enrich_action.triggered.connect(self.rerun_ai_enrichment_batch)
         
         tools_menu.addSeparator()
         
@@ -1646,23 +1690,7 @@ class MusicPlayerWindow(QMainWindow):
             
             # Convert QPixmap to bytes for database storage
             artwork_data = None
-            # Ensure we have artwork; bundled fallback → generated default
-            if not metadata.get('artwork_pixmap'):
-                try:
-                    fb = None
-                    # Try bundled fallback bytes → pixmap
-                    from metadata_extractor import MetadataExtractor as _ME
-                    b = _ME._fallback_artwork_bytes()
-                    if b:
-                        fb = _ME._bytes_to_pixmap(b)
-                    if fb is None:
-                        fb = MetadataExtractor.generate_default_artwork(
-                            metadata.get('title') or Path(file_path).stem,
-                            metadata.get('artist') or 'Unknown Artist'
-                        )
-                    metadata['artwork_pixmap'] = fb
-                except Exception:
-                    pass
+            # No fallback artwork - only use embedded artwork from file
             if metadata.get('artwork_pixmap'):
                 # Downscale before saving
                 scaled = MetadataExtractor.downscale_pixmap(metadata['artwork_pixmap'], 600)
@@ -2102,57 +2130,73 @@ class MusicPlayerWindow(QMainWindow):
                     self._status_map.pop(file_path, None)
                 except Exception:
                     pass
-                # Trigger AI metadata analysis/persist in background (non-blocking)
-                try:
-                    if row:
-                        # Try OpenAI enrichment first if available
+                # Trigger MANDATORY AI metadata enrichment
+                if row:
+                    # Set status to AI enriching
+                    for card in self.album_cards:
+                        if card.album_id == file_path:
+                            try:
+                                card.set_status("AI enriching...")
+                                self._status_map[file_path] = card
+                            except Exception:
+                                pass
+                            break
+                    
+                    # Run OpenAI enrichment (mandatory, no fallback)
+                    def _openai_job(tid: int, dbp: str, fpath: str):
                         try:
                             from ai_analysis.metadata_enrichment_openai import MetadataEnrichmentOpenAI
-                            def _openai_job(tid: int, dbp: str):
+                            from utils.tag_writer import TagWriter
+                            import sqlite3
+                            
+                            enricher = MetadataEnrichmentOpenAI()
+                            
+                            # Get track and HAMMS data
+                            conn = sqlite3.connect(dbp)
+                            conn.row_factory = sqlite3.Row
+                            track = conn.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
+                            hamms = conn.execute("SELECT * FROM hamms_advanced WHERE track_id = ?", (tid,)).fetchone()
+                            conn.close()
+                            
+                            if track and hamms:
+                                track_data = dict(track)
+                                hamms_data = dict(hamms)
+                                enriched = enricher.enrich_track(track_data, hamms_data)
+                                
+                                # Store enrichment in database
+                                conn = sqlite3.connect(dbp)
+                                enricher._store_enrichment(conn, tid, enriched)
+                                conn.commit()
+                                conn.close()
+                                
+                                # Write tags to audio file
                                 try:
-                                    enricher = MetadataEnrichmentOpenAI()
-                                    if enricher.enabled:
-                                        # Get track and HAMMS data
-                                        import sqlite3
-                                        conn = sqlite3.connect(dbp)
-                                        conn.row_factory = sqlite3.Row
-                                        track = conn.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
-                                        hamms = conn.execute("SELECT * FROM hamms_advanced WHERE track_id = ?", (tid,)).fetchone()
-                                        conn.close()
-                                        
-                                        if track and hamms:
-                                            track_data = dict(track)
-                                            hamms_data = dict(hamms)
-                                            enriched = enricher.enrich_track(track_data, hamms_data)
-                                            
-                                            # Store enrichment
-                                            conn = sqlite3.connect(dbp)
-                                            enricher._store_enrichment(conn, tid, enriched)
-                                            conn.commit()
-                                            conn.close()
-                                            logger.info(f"Track {tid} enriched with OpenAI")
-                                            return
+                                    writer = TagWriter()
+                                    genre_data = enriched.get("genre", {})
+                                    mood_data = enriched.get("mood_analysis", {})
+                                    metadata = {
+                                        'genre': genre_data.get('primary'),
+                                        'subgenre': genre_data.get('subgenre'),
+                                        'mood': mood_data.get('primary_mood')
+                                    }
+                                    writer.write_tags(fpath, metadata)
+                                    logger.info(f"Written genre tags to {fpath}")
                                 except Exception as e:
-                                    logger.debug(f"OpenAI enrichment failed: {e}")
+                                    logger.error(f"Failed to write tags: {e}")
                                 
-                                # Fallback to standard AI processor
-                                from ai_analysis import AIAnalysisProcessor
-                                AIAnalysisProcessor(db_path=dbp, max_parallel=2).process_one(tid)
+                                # Update UI status to success
+                                QTimer.singleShot(0, lambda: self._update_ai_status(fpath, "AI updated", success=True))
+                                logger.info(f"Track {tid} enriched with OpenAI")
+                            else:
+                                raise Exception("No HAMMS data available for AI enrichment")
                                 
-                            th = threading.Thread(target=_openai_job, args=(row['id'], self.database.db_path), daemon=True)
-                            th.start()
-                        except ImportError:
-                            # Fallback to standard processor if OpenAI module not available
-                            from ai_analysis import AIAnalysisProcessor
-                            def _ai_job(tid:int, dbp:str):
-                                try:
-                                    AIAnalysisProcessor(db_path=dbp, max_parallel=2).process_one(tid)
-                                except Exception as _e:
-                                    logger.debug(f"AI post-analysis skipped: {_e}")
-                            th = threading.Thread(target=_ai_job, args=(row['id'], self.database.db_path), daemon=True)
-                            th.start()
-                except Exception:
-                    pass
+                        except Exception as e:
+                            logger.error(f"AI enrichment failed: {e}")
+                            # Update UI status to failed
+                            QTimer.singleShot(0, lambda: self._update_ai_status(fpath, "AI failed", success=False, error=str(e)))
+                    
+                    th = threading.Thread(target=_openai_job, args=(row['id'], self.database.db_path, file_path), daemon=True)
+                    th.start()
             logger.info(f"Background analysis finished for {file_path}")
         except Exception as e:
             logger.warning(f"Background analysis apply failed: {e}")
@@ -2571,7 +2615,15 @@ class MusicPlayerWindow(QMainWindow):
             toast.move(max(20, x), max(20, y))
             toast.show()
             self._toast_widget = toast
-            QTimer.singleShot(timeout_ms, lambda: (toast.hide(), toast.deleteLater()))
+            # Use a safer timer approach to avoid callback on destroyed widget
+            def _hide_toast():
+                try:
+                    if toast and not toast.isHidden():
+                        toast.hide()
+                        toast.deleteLater()
+                except RuntimeError:
+                    pass  # Widget already deleted
+            QTimer.singleShot(timeout_ms, _hide_toast)
         except Exception as e:
             logger.warning(f"Toast failed: {e}")
     
@@ -3282,6 +3334,193 @@ class MusicPlayerWindow(QMainWindow):
         except Exception as e:
             logger.error(f"Error showing metadata: {e}")
             QMessageBox.critical(self, "Error", f"Could not show metadata: {str(e)}")
+    
+    def _update_ai_status(self, file_path: str, status: str, success: bool = True, error: str = None):
+        """Update card status after AI enrichment."""
+        try:
+            for card in self.album_cards:
+                if card.album_id == file_path:
+                    if success:
+                        card.set_status(status)
+                        # Clear status after 2 seconds
+                        QTimer.singleShot(2000, lambda: card.set_status(None))
+                        self._show_toast(f"AI enrichment completed for {Path(file_path).name}")
+                    else:
+                        card.set_status(status)
+                        # Show error dialog for failed AI enrichment
+                        if error and "API key" in error:
+                            QMessageBox.critical(self, "AI Enrichment Failed", 
+                                f"OpenAI API key not configured.\n\n"
+                                f"Please set OPENAI_API_KEY environment variable and restart.")
+                        else:
+                            QMessageBox.critical(self, "AI Enrichment Failed",
+                                f"Failed to enrich metadata with AI:\n{error}\n\n"
+                                f"Track will remain without AI-enhanced metadata.")
+                    break
+        except Exception as e:
+            logger.error(f"Failed to update AI status: {e}")
+    
+    def rerun_ai_enrichment(self, file_path: str, source_card: 'AlbumCard' = None):
+        """Re-run AI metadata enrichment for a single track."""
+        try:
+            row = self.database.get_track_by_path(file_path)
+            if not row:
+                QMessageBox.warning(self, "Error", "Track not found in database")
+                return
+            
+            # Set status
+            if source_card:
+                source_card.set_status("AI enriching...")
+                self._status_map[file_path] = source_card
+            
+            # Run enrichment in background
+            def _enrich_job(tid: int, dbp: str, fpath: str):
+                try:
+                    from ai_analysis.metadata_enrichment_openai import MetadataEnrichmentOpenAI
+                    from utils.tag_writer import TagWriter
+                    import sqlite3
+                    
+                    enricher = MetadataEnrichmentOpenAI()
+                    
+                    # Get track and HAMMS data
+                    conn = sqlite3.connect(dbp)
+                    conn.row_factory = sqlite3.Row
+                    track = conn.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
+                    hamms = conn.execute("SELECT * FROM hamms_advanced WHERE track_id = ?", (tid,)).fetchone()
+                    conn.close()
+                    
+                    if not hamms:
+                        raise Exception("HAMMS analysis required before AI enrichment. Run 'Full Reanalysis' first.")
+                    
+                    track_data = dict(track)
+                    hamms_data = dict(hamms)
+                    enriched = enricher.enrich_track(track_data, hamms_data)
+                    
+                    # Store enrichment
+                    conn = sqlite3.connect(dbp)
+                    enricher._store_enrichment(conn, tid, enriched)
+                    conn.commit()
+                    conn.close()
+                    
+                    # Write tags to file
+                    try:
+                        writer = TagWriter()
+                        genre_data = enriched.get("genre", {})
+                        mood_data = enriched.get("mood_analysis", {})
+                        metadata = {
+                            'genre': genre_data.get('primary'),
+                            'subgenre': genre_data.get('subgenre'),
+                            'mood': mood_data.get('primary_mood')
+                        }
+                        writer.write_tags(fpath, metadata)
+                    except Exception as e:
+                        logger.error(f"Failed to write tags: {e}")
+                    
+                    QTimer.singleShot(0, lambda: self._update_ai_status(fpath, "AI updated", success=True))
+                    
+                except Exception as e:
+                    logger.error(f"AI enrichment failed: {e}")
+                    QTimer.singleShot(0, lambda: self._update_ai_status(fpath, "AI failed", success=False, error=str(e)))
+            
+            th = threading.Thread(target=_enrich_job, args=(row['id'], self.database.db_path, file_path), daemon=True)
+            th.start()
+            
+        except Exception as e:
+            logger.error(f"Failed to start AI enrichment: {e}")
+            QMessageBox.critical(self, "Error", f"Failed to start AI enrichment: {str(e)}")
+    
+    def rerun_ai_enrichment_batch(self):
+        """Re-run AI enrichment for entire library with progress dialog."""
+        try:
+            # Get all tracks from database
+            rows = self.database.get_all_tracks()
+            if not rows:
+                QMessageBox.information(self, "AI Enrichment", "No tracks in library")
+                return
+            
+            from PyQt6.QtWidgets import QProgressDialog
+            import sqlite3
+            
+            progress = QProgressDialog("Running AI enrichment on library...", "Cancel", 0, len(rows), self)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setValue(0)
+            progress.setMinimumDuration(0)
+            
+            stats = {'success': 0, 'failed': 0, 'skipped': 0}
+            
+            def _process_batch():
+                try:
+                    from ai_analysis.metadata_enrichment_openai import MetadataEnrichmentOpenAI
+                    from utils.tag_writer import TagWriter
+                    
+                    enricher = MetadataEnrichmentOpenAI()
+                    writer = TagWriter()
+                    
+                    for i, row in enumerate(rows):
+                        if progress.wasCanceled():
+                            break
+                        
+                        progress.setValue(i)
+                        progress.setLabelText(f"Processing: {Path(row['file_path']).name}")
+                        
+                        try:
+                            # Get HAMMS data
+                            conn = sqlite3.connect(self.database.db_path)
+                            conn.row_factory = sqlite3.Row
+                            hamms = conn.execute("SELECT * FROM hamms_advanced WHERE track_id = ?", (row['id'],)).fetchone()
+                            conn.close()
+                            
+                            if not hamms:
+                                stats['skipped'] += 1
+                                continue
+                            
+                            # Enrich with AI
+                            track_data = dict(row)
+                            hamms_data = dict(hamms)
+                            enriched = enricher.enrich_track(track_data, hamms_data)
+                            
+                            # Store in database
+                            conn = sqlite3.connect(self.database.db_path)
+                            enricher._store_enrichment(conn, row['id'], enriched)
+                            conn.commit()
+                            conn.close()
+                            
+                            # Write tags
+                            genre_data = enriched.get("genre", {})
+                            mood_data = enriched.get("mood_analysis", {})
+                            metadata = {
+                                'genre': genre_data.get('primary'),
+                                'subgenre': genre_data.get('subgenre'),
+                                'mood': mood_data.get('primary_mood')
+                            }
+                            writer.write_tags(row['file_path'], metadata)
+                            
+                            stats['success'] += 1
+                            
+                        except Exception as e:
+                            logger.error(f"Failed to enrich {row['file_path']}: {e}")
+                            stats['failed'] += 1
+                    
+                    progress.setValue(len(rows))
+                    
+                    # Show summary
+                    QMessageBox.information(self, "AI Enrichment Complete",
+                        f"AI Enrichment Results:\n\n"
+                        f"✓ Success: {stats['success']}\n"
+                        f"✗ Failed: {stats['failed']}\n"
+                        f"⊘ Skipped (no HAMMS): {stats['skipped']}")
+                    
+                except Exception as e:
+                    logger.error(f"Batch AI enrichment failed: {e}")
+                    QMessageBox.critical(self, "Error", f"Batch enrichment failed: {str(e)}")
+            
+            # Run in thread to not block UI
+            th = threading.Thread(target=_process_batch, daemon=True)
+            th.start()
+            
+        except Exception as e:
+            logger.error(f"Failed to start batch AI enrichment: {e}")
+            QMessageBox.critical(self, "Error", f"Failed to start batch enrichment: {str(e)}")
     
     def apply_dark_theme(self):
         """Apply modern unified dark theme"""

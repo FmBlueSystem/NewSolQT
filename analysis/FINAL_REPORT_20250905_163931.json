@@ -1,0 +1,525 @@
+{
+  "timestamp": "2025-09-05T16:39:21.519928",
+  "groups": {
+    "core": {
+      "group": "core",
+      "files": [
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/app.py",
+          "exists": true,
+          "lines": 195,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/main.py",
+          "exists": true,
+          "lines": 115,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/database.py",
+          "exists": true,
+          "lines": 881,
+          "issues": [
+            {
+              "line": 112,
+              "type": "security",
+              "severity": "critical",
+              "message": "Posible SQL injection",
+              "suggestion": "Usar queries parametrizadas"
+            },
+            {
+              "line": 143,
+              "type": "security",
+              "severity": "critical",
+              "message": "Posible SQL injection",
+              "suggestion": "Usar queries parametrizadas"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/hamms_analyzer.py",
+          "exists": true,
+          "lines": 863,
+          "issues": [
+            {
+              "line": 58,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        }
+      ],
+      "total_issues": 3,
+      "by_severity": {
+        "critical": 2,
+        "high": 0,
+        "medium": 1,
+        "low": 0
+      }
+    },
+    "audio": {
+      "group": "audio",
+      "files": [
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/audio_analyzer.py",
+          "exists": true,
+          "lines": 468,
+          "issues": [
+            {
+              "line": 106,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 110,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/audio_analyzer_unified.py",
+          "exists": true,
+          "lines": 262,
+          "issues": [
+            {
+              "line": 27,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 207,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 258,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 260,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 262,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/audio_analyzer_mixedinkey.py",
+          "exists": true,
+          "lines": 216,
+          "issues": [
+            {
+              "line": 20,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 24,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 162,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/audio/loudness_analyzer.py",
+          "exists": true,
+          "lines": 233,
+          "issues": [
+            {
+              "line": 2,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 27,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 30,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 204,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 217,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        }
+      ],
+      "total_issues": 15,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 15,
+        "low": 0
+      }
+    },
+    "ui": {
+      "group": "ui",
+      "files": [
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/music_player.py",
+          "exists": true,
+          "lines": 3823,
+          "issues": [
+            {
+              "line": 1210,
+              "type": "memory",
+              "severity": "medium",
+              "message": "Posible memory leak en objeto Qt",
+              "suggestion": "Asegurar cleanup con deleteLater()"
+            },
+            {
+              "line": 1721,
+              "type": "error_handling",
+              "severity": "low",
+              "message": "Archivo abierto sin manejo de excepciones",
+              "suggestion": "Envolver en try-except"
+            },
+            {
+              "line": 2215,
+              "type": "error_handling",
+              "severity": "low",
+              "message": "Archivo abierto sin manejo de excepciones",
+              "suggestion": "Envolver en try-except"
+            },
+            {
+              "line": 2504,
+              "type": "memory",
+              "severity": "medium",
+              "message": "Posible memory leak en objeto Qt",
+              "suggestion": "Asegurar cleanup con deleteLater()"
+            },
+            {
+              "line": 2514,
+              "type": "memory",
+              "severity": "medium",
+              "message": "Posible memory leak en objeto Qt",
+              "suggestion": "Asegurar cleanup con deleteLater()"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/metadata_viewer.py",
+          "exists": true,
+          "lines": 790,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ui/vu_meter.py",
+          "exists": true,
+          "lines": 261,
+          "issues": [
+            {
+              "line": 42,
+              "type": "memory",
+              "severity": "medium",
+              "message": "Posible memory leak en objeto Qt",
+              "suggestion": "Asegurar cleanup con deleteLater()"
+            },
+            {
+              "line": 47,
+              "type": "memory",
+              "severity": "medium",
+              "message": "Posible memory leak en objeto Qt",
+              "suggestion": "Asegurar cleanup con deleteLater()"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ui/playlist_wizard.py",
+          "exists": false,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ui/analytics_dashboard.py",
+          "exists": true,
+          "lines": 315,
+          "issues": []
+        }
+      ],
+      "total_issues": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 5,
+        "low": 2
+      }
+    },
+    "ai": {
+      "group": "ai",
+      "files": [
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ai_analysis/ai_analyzer.py",
+          "exists": true,
+          "lines": 106,
+          "issues": [
+            {
+              "line": 5,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 7,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 17,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 19,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 22,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 61,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 87,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ai_analysis/metadata_enrichment_openai.py",
+          "exists": true,
+          "lines": 386,
+          "issues": [
+            {
+              "line": 279,
+              "type": "error_handling",
+              "severity": "low",
+              "message": "Archivo abierto sin manejo de excepciones",
+              "suggestion": "Envolver en try-except"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ai_analysis/genre_classifier.py",
+          "exists": true,
+          "lines": 16,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ai_analysis/mood_analyzer.py",
+          "exists": true,
+          "lines": 16,
+          "issues": [
+            {
+              "line": 7,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/ai_analysis/lyrics_analyzer_openai.py",
+          "exists": true,
+          "lines": 286,
+          "issues": [
+            {
+              "line": 26,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 47,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 63,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 66,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 68,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 186,
+              "type": "error_handling",
+              "severity": "low",
+              "message": "Archivo abierto sin manejo de excepciones",
+              "suggestion": "Envolver en try-except"
+            },
+            {
+              "line": 196,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 256,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 271,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            },
+            {
+              "line": 280,
+              "type": "performance",
+              "severity": "medium",
+              "message": "Análisis sin caché detectado",
+              "suggestion": "Implementar caché para evitar re-análisis"
+            }
+          ]
+        }
+      ],
+      "total_issues": 19,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 17,
+        "low": 2
+      }
+    },
+    "playlist": {
+      "group": "playlist",
+      "files": [
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/playlist_generation/harmonic_engine.py",
+          "exists": true,
+          "lines": 183,
+          "issues": []
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/playlist_generation/smart_playlist_generator.py",
+          "exists": true,
+          "lines": 551,
+          "issues": [
+            {
+              "line": 548,
+              "type": "error_handling",
+              "severity": "low",
+              "message": "Archivo abierto sin manejo de excepciones",
+              "suggestion": "Envolver en try-except"
+            }
+          ]
+        },
+        {
+          "file": "/Users/freddymolina/Desktop/New MAP/src/playlist_generation/playlist_wizard.py",
+          "exists": true,
+          "lines": 636,
+          "issues": []
+        }
+      ],
+      "total_issues": 1,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 1
+      }
+    }
+  },
+  "total_issues": 45,
+  "summary": {
+    "critical": 2,
+    "high": 0,
+    "medium": 38,
+    "low": 5
+  }
+}

@@ -58,7 +58,7 @@ class MetadataEnrichmentOpenAI:
             Enriched metadata dictionary
         """
         if not self.enabled:
-            return self._fallback_enrichment(track_data, hamms_data)
+            raise Exception("AI enrichment is mandatory. OpenAI API key not configured or service unavailable.")
         
         try:
             # Prepare comprehensive prompt
@@ -71,30 +71,42 @@ class MetadataEnrichmentOpenAI:
                     {
                         "role": "system", 
                         "content": """You are an expert music analyst, DJ, and musicologist with deep knowledge of:
-- All music genres and subgenres
+- All music genres and subgenres with focus on controlled taxonomy
 - Musical theory and composition
 - DJ mixing techniques and harmonic compatibility
 - Music history and cultural context
 - Commercial and underground music scenes
 - Multiple languages and international music
 
+GENRE CLASSIFICATION RULES:
+1. Use ONLY these primary genres: House, Techno, Trance, Dance, Disco, Post-disco, Boogie, Funk, Soul, R&B, Pop, Rock, Soft Rock, New Wave, Synthpop, Reggaeton, Latin, Afrobeat, Jazz, Classical, Hip Hop, Trap, Drum & Bass, Dubstep, Ambient, Experimental
+2. For late 70s/early 80s tracks (1977-1985) with 110-135 BPM and 4/4 beat:
+   - If it has disco strings, boogie basslines, or funk elements → classify as "Disco" NOT "Pop"
+   - "Pop Disco" or "Disco Pop" → primary genre is "Disco"
+   - "Dance Pop" → primary genre is "Dance"
+3. Normalize variations:
+   - "rnb", "rhythm and blues", "r&b" → "R&B"
+   - "soft rock", "softrock" → "Soft Rock"
+   - Any mention of "post-disco", "boogie", "disco" in subgenre → primary must be "Disco"
+4. Be specific with subgenres but keep primary genre from the controlled list
+
 Provide detailed, accurate analysis based on the given data."""
                     },
                     {"role": "user", "content": prompt}
                 ],
                 temperature=0.3,  # Low temperature for consistency
-                max_tokens=2000
+                max_tokens=2000,
+                response_format={"type": "json_object"}  # Ensure JSON response
             )
             
             # Parse response
             result_text = response.choices[0].message.content.strip()
             
-            # Extract JSON from response
-            json_match = re.search(r'\{.*\}', result_text, re.DOTALL)
-            if json_match:
-                enriched_data = json.loads(json_match.group())
-            else:
-                enriched_data = json.loads(result_text)
+            # Parse JSON response directly
+            enriched_data = json.loads(result_text)
+            
+            # Apply genre normalization
+            enriched_data = self._normalize_genres(enriched_data)
             
             # Add metadata about the enrichment
             enriched_data["enrichment_metadata"] = {
@@ -108,7 +120,7 @@ Provide detailed, accurate analysis based on the given data."""
             
         except Exception as e:
             logger.error(f"OpenAI enrichment failed: {e}")
-            return self._fallback_enrichment(track_data, hamms_data)
+            raise Exception(f"AI enrichment failed: {str(e)}")
     
     def _build_enrichment_prompt(self, track_data: Dict[str, Any], hamms_data: Dict[str, Any]) -> str:
         """Build comprehensive prompt for OpenAI analysis."""
@@ -250,57 +262,8 @@ Provide ONLY the JSON response, no additional text. Be specific and accurate bas
         return None
     
     def _fallback_enrichment(self, track_data: Dict[str, Any], hamms_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Fallback enrichment using heuristics when OpenAI is not available."""
-        
-        bpm = hamms_data.get("bpm", 120)
-        energy = hamms_data.get("energy_level", 5) / 10.0
-        key = hamms_data.get("key", "")
-        
-        # Simple genre inference
-        if bpm < 90:
-            genre = "Hip Hop" if energy < 0.5 else "Trap"
-        elif bpm < 115:
-            genre = "Reggaeton" if energy > 0.6 else "R&B"
-        elif bpm < 130:
-            genre = "House"
-        elif bpm < 150:
-            genre = "Techno" if energy > 0.7 else "Tech House"
-        else:
-            genre = "Drum & Bass"
-        
-        # Simple mood inference
-        if energy < 0.4:
-            mood = "chill"
-        elif energy < 0.6:
-            mood = "groovy"
-        elif energy < 0.8:
-            mood = "energetic"
-        else:
-            mood = "intense"
-        
-        return {
-            "genre": {
-                "primary": genre,
-                "secondary": None,
-                "subgenre": None,
-                "genre_confidence": 0.5
-            },
-            "mood_analysis": {
-                "primary_mood": mood,
-                "energy_description": f"Energy level {int(energy * 10)}/10",
-                "danceability": "danceable" if bpm >= 120 and bpm <= 130 else "moderate"
-            },
-            "use_cases": {
-                "best_time_to_play": "warm up" if energy < 0.6 else "peak time",
-                "venue_type": ["club"] if bpm >= 120 else ["lounge", "radio"]
-            },
-            "tags": [genre.lower(), mood, f"{int(bpm)}bpm"],
-            "enrichment_metadata": {
-                "method": "heuristic",
-                "timestamp": datetime.now().isoformat(),
-                "version": "1.0"
-            }
-        }
+        """NO FALLBACK - raises exception when OpenAI is not available."""
+        raise Exception("AI enrichment is mandatory. OpenAI API key not configured or service unavailable.")
     
     def batch_enrich(self, db_path: str, limit: Optional[int] = None) -> int:
         """
@@ -360,6 +323,65 @@ Provide ONLY the JSON response, no additional text. Be specific and accurate bas
             
         finally:
             conn.close()
+    
+    def _normalize_genres(self, enriched_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Normalize genre classifications according to controlled taxonomy.
+        Ensures consistency and applies specific rules for Disco vs Pop distinction.
+        """
+        genre_data = enriched_data.get("genre", {})
+        primary = genre_data.get("primary", "").strip()
+        subgenre = genre_data.get("subgenre", "").strip()
+        
+        # Normalize primary genre
+        primary_lower = primary.lower()
+        
+        # Handle Disco/Pop confusion
+        if primary_lower in ["pop disco", "disco pop", "disco-pop"]:
+            primary = "Disco"
+        elif primary_lower in ["dance pop", "dance-pop"]:
+            primary = "Dance"
+        elif primary_lower in ["rnb", "rhythm and blues", "r&b", "r & b"]:
+            primary = "R&B"
+        elif primary_lower in ["soft rock", "softrock", "soft-rock"]:
+            primary = "Soft Rock"
+        elif primary_lower == "post-disco":
+            primary = "Post-disco"
+        elif primary_lower == "boogie":
+            primary = "Boogie"
+        elif primary_lower == "new wave":
+            primary = "New Wave"
+        elif primary_lower == "synthpop":
+            primary = "Synthpop"
+        elif primary_lower in ["drum & bass", "drum and bass", "dnb"]:
+            primary = "Drum & Bass"
+        elif primary_lower == "hip hop":
+            primary = "Hip Hop"
+        
+        # If subgenre contains disco/post-disco/boogie, ensure primary is Disco
+        subgenre_lower = subgenre.lower() if subgenre else ""
+        if subgenre_lower and any(term in subgenre_lower for term in ["disco", "post-disco", "boogie"]):
+            if primary not in ["Disco", "Post-disco", "Boogie"]:
+                # Override to Disco if subgenre indicates disco influence
+                primary = "Disco"
+        
+        # Capitalize properly
+        if primary and not any(primary.startswith(x) for x in ["R&B", "Drum & Bass"]):
+            primary = primary.title()
+        
+        # Update the enriched data
+        enriched_data["genre"]["primary"] = primary
+        
+        # Also normalize mood to single word if provided
+        mood_data = enriched_data.get("mood_analysis", {})
+        if "primary_mood" in mood_data:
+            mood = mood_data["primary_mood"]
+            # Extract first word if it's a phrase
+            if mood and " " in mood:
+                mood = mood.split()[0].lower()
+            mood_data["primary_mood"] = mood
+        
+        return enriched_data
     
     def _store_enrichment(self, conn: sqlite3.Connection, track_id: int, enriched_data: Dict[str, Any]):
         """Store enriched data in the ai_analysis table."""

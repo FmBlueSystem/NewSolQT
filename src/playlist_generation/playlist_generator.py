@@ -1,5 +1,7 @@
 """
 Playlist generator using harmonic compatibility and HAMMS analysis.
+
+Enhanced with advanced playlist flows integration for sophisticated generation.
 """
 
 import sqlite3
@@ -7,14 +9,40 @@ from pathlib import Path
 from typing import List, Dict, Optional, Tuple, Set, Union
 from playlist_generation.harmonic_engine import HarmonicEngine
 from playlist_generation.playlist_learner import PlaylistLearner
+from playlist_generation.playlist_flows import AdvancedPlaylistFlows, PlaylistFlowType
+from playlist_generation.flow_constraints import FlowConstraints, PlaylistTheme
+from playlist_generation.scoring_engine import ScoringEngine
 
 
 class PlaylistGenerator:
-    """Generate playlists based on harmonic compatibility and musical features."""
+    """
+    Generate playlists based on harmonic compatibility and musical features.
     
-    def __init__(self, db_path: Optional[str] = None):
-        """Initialize playlist generator with database connection."""
+    Now enhanced with advanced playlist flows for professional-grade generation:
+    - 5 sophisticated flow types (harmonic, energy, mood, hybrid, creative)
+    - Thematic playlist generation with predefined curves
+    - Context-aware scoring engine
+    - HAMMS v3.0 12-dimensional analysis integration
+    """
+    
+    def __init__(self, db_path: Optional[str] = None, use_advanced_flows: bool = True):
+        """
+        Initialize playlist generator with database connection.
+        
+        Args:
+            db_path: Path to music database
+            use_advanced_flows: Enable advanced playlist flows (default True)
+        """
         self.harmonic_engine = HarmonicEngine()
+        self.use_advanced_flows = use_advanced_flows
+        
+        # Initialize advanced components if enabled
+        if self.use_advanced_flows:
+            self.advanced_flows = AdvancedPlaylistFlows(db_path)
+            self.scoring_engine = ScoringEngine()
+        else:
+            self.advanced_flows = None
+            self.scoring_engine = None
         
         # Determine database path
         if db_path is None:
@@ -35,7 +63,7 @@ class PlaylistGenerator:
                  start_track: Optional[Union[int, str, dict]] = None,
                  duration_minutes: float = 60,
                  playlist_type: str = 'harmonic_journey',
-                 constraints: Optional[dict] = None) -> List[Dict]:
+                 constraints: Optional[Union[dict, FlowConstraints]] = None) -> List[Dict]:
         """
         Generate a playlist based on the specified parameters.
         
@@ -46,7 +74,9 @@ class PlaylistGenerator:
                 - 'harmonic_journey': Prioritize Camelot + BPM with smooth energy progression
                 - 'energy_progression': Prioritize increasing energy with acceptable harmony
                 - 'mood_based': Prioritize maintaining mood/genre consistency
-            constraints: Optional constraints dict with keys:
+                - 'hybrid_intelligent': AI + HAMMS + User preferences
+                - 'creative_mix': Experimental mixing for creative DJs
+            constraints: Optional constraints dict or FlowConstraints object with keys:
                 - bpm_range: (min, max)
                 - camelot_strictness: 'strict' or 'flexible'
                 - allowed_genres: list of genres
@@ -56,8 +86,14 @@ class PlaylistGenerator:
                 
         Returns:
             List of track dicts with at least: id, filepath, title, artist, bpm, 
-            camelot_key, energy_level, duration
+            camelot_key, energy_level, duration, transition_score
         """
+        # Use advanced flows if enabled and appropriate
+        if self.use_advanced_flows and playlist_type in ['harmonic_journey', 'energy_progression', 
+                                                           'mood_based', 'hybrid_intelligent', 'creative_mix']:
+            return self._generate_advanced(start_track, duration_minutes, playlist_type, constraints)
+        
+        # Otherwise use basic generation
         constraints = constraints or {}
         target_duration_seconds = duration_minutes * 60
         
@@ -541,3 +577,180 @@ class PlaylistGenerator:
             return 0.7
         
         return 0.0
+    
+    def _generate_advanced(self, start_track: Optional[Union[int, str, dict]],
+                           duration_minutes: float, playlist_type: str,
+                           constraints: Optional[Union[dict, FlowConstraints]]) -> List[Dict]:
+        """
+        Generate playlist using advanced flows.
+        
+        Args:
+            start_track: Starting track
+            duration_minutes: Target duration
+            playlist_type: Type of advanced flow
+            constraints: Generation constraints
+            
+        Returns:
+            Generated playlist
+        """
+        # Convert dict constraints to FlowConstraints if needed
+        if isinstance(constraints, dict):
+            flow_constraints = FlowConstraints.for_flow_type(playlist_type)
+            # Update with provided values
+            for key, value in constraints.items():
+                if hasattr(flow_constraints, key):
+                    setattr(flow_constraints, key, value)
+        elif constraints is None:
+            flow_constraints = FlowConstraints.for_flow_type(playlist_type)
+        else:
+            flow_constraints = constraints
+        
+        # Route to appropriate advanced flow
+        if playlist_type == 'harmonic_journey':
+            return self.advanced_flows.generate_harmonic_journey(
+                duration_minutes, start_track, flow_constraints
+            )
+        elif playlist_type == 'energy_progression':
+            # Parse energy parameters if provided
+            start_energy = 5
+            peak_energy = 10
+            if isinstance(constraints, dict):
+                start_energy = constraints.get('start_energy', 5)
+                peak_energy = constraints.get('peak_energy', 10)
+            return self.advanced_flows.generate_energy_progression(
+                start_energy, peak_energy, duration_minutes, flow_constraints
+            )
+        elif playlist_type == 'mood_based':
+            # Get mood and genre from constraints
+            mood = 'driving'  # default
+            genre = None
+            if isinstance(constraints, dict):
+                mood = constraints.get('mood', 'driving')
+                genre = constraints.get('genre')
+            return self.advanced_flows.generate_mood_based(
+                mood, genre, duration_minutes, flow_constraints
+            )
+        elif playlist_type == 'hybrid_intelligent':
+            # Get weights if provided
+            weights = None
+            if isinstance(constraints, dict):
+                weights = constraints.get('weights')
+            return self.advanced_flows.generate_hybrid_intelligent(
+                duration_minutes, self.user_preferences, weights, flow_constraints
+            )
+        elif playlist_type == 'creative_mix':
+            # Get creativity level
+            creativity_level = 0.8
+            if isinstance(constraints, dict):
+                creativity_level = constraints.get('creativity_level', 0.8)
+            return self.advanced_flows.generate_creative_mix(
+                duration_minutes, creativity_level, flow_constraints
+            )
+        else:
+            # Fallback to basic generation
+            return self.generate(start_track, duration_minutes, 'harmonic_journey', constraints)
+    
+    def generate_thematic(self, theme: Union[str, PlaylistTheme],
+                          duration_minutes: float = 120,
+                          genre_filter: Optional[List[str]] = None,
+                          constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate a thematic playlist with predefined energy curves.
+        
+        Args:
+            theme: Playlist theme (warmup, peak_time, cooldown, journey, sunset, afterhours)
+            duration_minutes: Target duration (default 120 for full set)
+            genre_filter: Optional list of allowed genres
+            constraints: Optional flow constraints
+            
+        Returns:
+            Generated playlist following theme curve
+        """
+        if not self.use_advanced_flows:
+            raise ValueError("Advanced flows must be enabled for thematic generation")
+        
+        # Convert string to enum if needed
+        if isinstance(theme, str):
+            theme = PlaylistTheme(theme.lower())
+        
+        return self.advanced_flows.generate_thematic_playlist(
+            theme, duration_minutes, genre_filter, constraints
+        )
+    
+    def generate_harmonic_journey(self, duration_minutes: float = 60,
+                                   start_track: Optional[Union[int, str, dict]] = None,
+                                   constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate a progressive harmonic journey following the Camelot Wheel.
+        
+        Shortcut method for harmonic journey flow.
+        """
+        if not self.use_advanced_flows:
+            return self.generate(start_track, duration_minutes, 'harmonic_journey', constraints)
+        
+        return self.advanced_flows.generate_harmonic_journey(
+            duration_minutes, start_track, constraints
+        )
+    
+    def generate_energy_progression(self, start_energy: int = 5, peak_energy: int = 10,
+                                     duration_minutes: float = 60,
+                                     constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate playlist with ascending or maintaining energy levels.
+        
+        Shortcut method for energy progression flow.
+        """
+        if not self.use_advanced_flows:
+            return self.generate(None, duration_minutes, 'energy_progression', 
+                                 {'start_energy': start_energy, 'peak_energy': peak_energy})
+        
+        return self.advanced_flows.generate_energy_progression(
+            start_energy, peak_energy, duration_minutes, constraints
+        )
+    
+    def generate_mood_based(self, mood: str, genre: Optional[str] = None,
+                             duration_minutes: float = 60,
+                             constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate playlist maintaining consistent mood and atmosphere.
+        
+        Shortcut method for mood-based flow.
+        """
+        if not self.use_advanced_flows:
+            return self.generate(None, duration_minutes, 'mood_based',
+                                 {'mood': mood, 'genre': genre})
+        
+        return self.advanced_flows.generate_mood_based(
+            mood, genre, duration_minutes, constraints
+        )
+    
+    def generate_hybrid_intelligent(self, duration_minutes: float = 60,
+                                     weights: Optional[Dict[str, float]] = None,
+                                     constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate playlist combining HAMMS analysis with AI metadata and user preferences.
+        
+        Shortcut method for hybrid intelligent flow.
+        """
+        if not self.use_advanced_flows:
+            return self.generate(None, duration_minutes, 'hybrid', {'weights': weights})
+        
+        return self.advanced_flows.generate_hybrid_intelligent(
+            duration_minutes, self.user_preferences, weights, constraints
+        )
+    
+    def generate_creative_mix(self, duration_minutes: float = 60,
+                               creativity_level: float = 0.8,
+                               constraints: Optional[FlowConstraints] = None) -> List[Dict]:
+        """
+        Generate experimental playlist for creative DJs.
+        
+        Shortcut method for creative mix flow.
+        """
+        if not self.use_advanced_flows:
+            return self.generate(None, duration_minutes, 'creative_mix',
+                                 {'creativity_level': creativity_level})
+        
+        return self.advanced_flows.generate_creative_mix(
+            duration_minutes, creativity_level, constraints
+        )

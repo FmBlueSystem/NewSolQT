@@ -12,8 +12,12 @@ import numpy as np
 def show_all_metadata():
     """Display all metadata from the database"""
     
-    db_path = Path.home() / '.music_player_qt' / 'music_library.db'
-    
+    # Prefer project-local DB to match app modules; fallback to HOME
+    import os
+    project_dir = Path(os.path.dirname(os.path.abspath(__file__)))
+    db_path = project_dir / 'music_library.db'
+    if not db_path.exists():
+        db_path = Path.home() / '.music_player_qt' / 'music_library.db'
     if not db_path.exists():
         print("❌ Database not found")
         return
@@ -37,21 +41,12 @@ def show_all_metadata():
     tracks = cursor.fetchall()
     
     if tracks:
-        headers = ["ID", "Title", "Artist", "BPM", "Key", "Energy"]
-        
-        # Process tracks to identify source
-        enhanced_tracks = []
-        for track in tracks:
-            track_list = list(track)
-            # Determine source based on key notation
-            if track[4] and (track[4].endswith('A') or track[4].endswith('B')):
-                track_list.append("✅ MixedInKey")
-            else:
-                track_list.append("🤖 AI/Librosa")
-            enhanced_tracks.append(track_list)
-        
-        headers.append("Source")
-        print(tabulate(enhanced_tracks, headers=headers, tablefmt="grid"))
+        headers = ["ID", "Title", "Artist", "BPM", "Key", "Energy", "Source"]
+        enhanced = []
+        for t in tracks:
+            src = "✅ MixedInKey" if (t[4] and (str(t[4]).endswith('A') or str(t[4]).endswith('B'))) else "🤖 AI/Librosa"
+            enhanced.append([t[0], t[1], t[2], t[3], t[4], t[5], src])
+        print(tabulate(enhanced, headers=headers, tablefmt="grid"))
     else:
         print("No tracks found")
     
@@ -83,7 +78,7 @@ def show_all_metadata():
     cursor = conn.execute("""
         SELECT t.title, t.artist, h.vector_12d
         FROM hamms_advanced h
-        JOIN tracks t ON h.file_id = t.id
+        JOIN tracks t ON h.track_id = t.id
         WHERE h.vector_12d IS NOT NULL
     """)
     
@@ -127,7 +122,7 @@ def show_all_metadata():
     cursor = conn.execute("""
         SELECT t.title, h.tempo_stability, h.harmonic_complexity, h.dynamic_range
         FROM tracks t
-        LEFT JOIN hamms_advanced h ON t.id = h.file_id
+        LEFT JOIN hamms_advanced h ON t.id = h.track_id
         WHERE h.tempo_stability IS NOT NULL
     """)
     

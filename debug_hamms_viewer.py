@@ -10,7 +10,12 @@ from pathlib import Path
 def debug_hamms_viewer():
     """Debug why HAMMS data might not be showing in viewer"""
     
-    db_path = Path.home() / '.music_player_qt' / 'music_library.db'
+    # Prefer project-local DB for consistency with app modules; fallback to HOME
+    import os
+    project_dir = Path(os.path.dirname(os.path.abspath(__file__)))
+    db_path = project_dir / 'music_library.db'
+    if not db_path.exists():
+        db_path = Path.home() / '.music_player_qt' / 'music_library.db'
     
     if not db_path.exists():
         print("❌ Database not found")
@@ -25,11 +30,11 @@ def debug_hamms_viewer():
     # Test the exact query used by metadata viewer
     print("\n1️⃣ Testing metadata viewer HAMMS query...")
     cursor = conn.execute("""
-        SELECT h.file_id, t.title, t.artist, h.vector_12d,
+        SELECT h.track_id, t.title, t.artist, h.vector_12d,
                h.tempo_stability, h.harmonic_complexity, 
                h.dynamic_range, h.ml_confidence
         FROM hamms_advanced h
-        INNER JOIN tracks t ON h.file_id = t.id
+        INNER JOIN tracks t ON h.track_id = t.id
         WHERE h.vector_12d IS NOT NULL
     """)
     

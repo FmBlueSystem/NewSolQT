@@ -180,14 +180,7 @@ class MetadataExtractor:
                         metadata['artwork_data'] = ext_bytes
                         if with_pixmap:
                             metadata['artwork_pixmap'] = MetadataExtractor._bytes_to_pixmap(ext_bytes)
-                    else:
-                        # Fallback to bundled artwork if available
-                        fb = MetadataExtractor._fallback_artwork_bytes()
-                        if fb:
-                            logger.debug("Using bundled fallback artwork")
-                            metadata['artwork_data'] = fb
-                            if with_pixmap:
-                                metadata['artwork_pixmap'] = MetadataExtractor._bytes_to_pixmap(fb)
+                    # No fallback artwork - keep as None if not found
         
         except ImportError:
             # Mutagen not installed, use filename parsing
@@ -195,21 +188,8 @@ class MetadataExtractor:
         except Exception as e:
             logger.error(f"Error extracting metadata: {e}", exc_info=True)
         
-        # Fallback to filename parsing if no metadata
-        if not metadata['title'] or not metadata['artist']:
-            filename = Path(file_path).stem
-            if ' - ' in filename:
-                parts = filename.split(' - ', 1)
-                metadata['artist'] = metadata['artist'] or parts[0].strip()
-                metadata['title'] = metadata['title'] or parts[1].strip()
-            else:
-                metadata['title'] = metadata['title'] or filename
-                metadata['artist'] = metadata['artist'] or 'Unknown Artist'
-        
-        # Set defaults
-        metadata['title'] = metadata['title'] or Path(file_path).stem
-        metadata['artist'] = metadata['artist'] or 'Unknown Artist'
-        metadata['album'] = metadata['album'] or 'Unknown Album'
+        # No fallback parsing - keep fields as None if not found in tags
+        # Only use actual metadata from file, no guessing from filename
         
         return metadata
     

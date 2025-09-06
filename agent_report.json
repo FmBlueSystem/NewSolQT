@@ -1,0 +1,68 @@
+{
+  "timestamp": "2025-09-03T18:05:22.959370",
+  "statistics": {
+    "agents": [
+      "audio",
+      "ui",
+      "database"
+    ],
+    "queue_size": 0,
+    "running_tasks": 1,
+    "cached_results": 2,
+    "task_history": 5,
+    "performance_metrics": {
+      "audio_analyze_file": {
+        "total_executions": 2,
+        "successful": 2,
+        "failed": 0,
+        "total_time": 9.734505,
+        "avg_time": 4.8672525
+      },
+      "database_optimize_query": {
+        "total_executions": 3,
+        "successful": 0,
+        "failed": 3,
+        "total_time": 0.001197,
+        "avg_time": 0.000399
+      }
+    },
+    "worker_threads": 2
+  },
+  "task_history": [
+    {
+      "id": "audio_1756944316.842762",
+      "agent": "audio",
+      "action": "analyze_file",
+      "priority": "HIGH",
+      "timestamp": "2025-09-03T18:05:16.842771"
+    },
+    {
+      "id": "db_1756944317.34437",
+      "agent": "database",
+      "action": "optimize_query",
+      "priority": "NORMAL",
+      "timestamp": "2025-09-03T18:05:17.344386"
+    },
+    {
+      "id": "db_1756944317.752207",
+      "agent": "database",
+      "action": "optimize_query",
+      "priority": "NORMAL",
+      "timestamp": "2025-09-03T18:05:17.752218"
+    },
+    {
+      "id": "db_1756944317.546316",
+      "agent": "database",
+      "action": "optimize_query",
+      "priority": "NORMAL",
+      "timestamp": "2025-09-03T18:05:17.546327"
+    },
+    {
+      "id": "audio_1756944316.340657",
+      "agent": "audio",
+      "action": "analyze_file",
+      "priority": "HIGH",
+      "timestamp": "2025-09-03T18:05:16.340665"
+    }
+  ]
+}

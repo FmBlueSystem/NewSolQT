@@ -1,216 +1,346 @@
 #!/usr/bin/env python3
 """
-Audio Analyzer that PRIORITIZES MixedInKey metadata
-Only calculates if MixedInKey data is not present
+MixedInKey-aware Audio Analyzer
+Detects and uses pre-analyzed MixedInKey data instead of recalculating
 """
 
+import time
 import numpy as np
-import base64
-import json
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple, Any
+from pathlib import Path
+from metadata_extractor import MetadataExtractor
+from hamms_analyzer import HAMMSAnalyzer
+from utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 class MixedInKeyAwareAnalyzer:
-    """
-    Analyzer that checks for MixedInKey data FIRST
-    Only performs analysis if professional data is missing
-    """
+    """Audio analyzer that respects MixedInKey pre-analyzed data"""
+    
+    # Camelot Wheel mapping (complete 24 keys)
+    CAMELOT_TO_KEY = {
+        '1A': 'Abm', '1B': 'B',
+        '2A': 'Ebm', '2B': 'Gb',
+        '3A': 'Bbm', '3B': 'Db',
+        '4A': 'Fm', '4B': 'Ab',
+        '5A': 'Cm', '5B': 'Eb',
+        '6A': 'Gm', '6B': 'Bb',
+        '7A': 'Dm', '7B': 'F',
+        '8A': 'Am', '8B': 'C',
+        '9A': 'Em', '9B': 'G',
+        '10A': 'Bm', '10B': 'D',
+        '11A': 'F#m', '11B': 'A',
+        '12A': 'C#m', '12B': 'E'
+    }
+    
+    # Reverse mapping
+    KEY_TO_CAMELOT = {v: k for k, v in CAMELOT_TO_KEY.items()}
     
     def __init__(self):
-        print("Initializing MixedInKey-aware analyzer")
-        print("✅ Will use existing MixedInKey data when available")
-        print("📊 Will only calculate missing data")
-    
-    def analyze_file(self, file_path: str, metadata: Dict = None) -> Dict:
+        """Initialize the MixedInKey-aware analyzer"""
+        self.hamms_analyzer = HAMMSAnalyzer()
+        
+    def analyze_file(self, file_path: str, metadata: Optional[Dict] = None) -> Dict[str, Any]:
         """
-        Extract features, prioritizing MixedInKey data
+        Analyze audio file, preferring MixedInKey data when available
         
         Args:
             file_path: Path to audio file
-            metadata: Existing metadata including MixedInKey fields
+            metadata: Pre-extracted metadata (optional)
             
         Returns:
-            Dictionary with audio features (MixedInKey or calculated)
+            Dict with analysis results including source confidence
         """
-        features = {'file_path': file_path}
+        start_time = time.time()
         
-        # Check for MixedInKey data in metadata
-        has_mixedinkey = False
+        # Extract metadata if not provided
+        if metadata is None:
+            metadata = MetadataExtractor.extract_metadata(file_path, with_pixmap=False)
         
-        if metadata:
-            # 1. BPM - Check for MixedInKey BPM
-            if metadata.get('BPM'):
-                features['bpm'] = float(metadata['BPM'])
-                has_mixedinkey = True
-                print(f"  ✅ Using MixedInKey BPM: {features['bpm']}")
-            elif metadata.get('bpm'):
-                features['bpm'] = float(metadata['bpm'])
-                has_mixedinkey = True
-                print(f"  ✅ Using existing BPM: {features['bpm']}")
-            
-            # 2. KEY - Check for MixedInKey key
-            if metadata.get('INITIALKEY'):
-                features['key'] = metadata['INITIALKEY']
-                has_mixedinkey = True
-                print(f"  ✅ Using MixedInKey Key: {features['key']}")
-            elif metadata.get('initial_key'):
-                features['key'] = metadata['initial_key']
-                has_mixedinkey = True
-                print(f"  ✅ Using existing Key: {features['key']}")
-            elif metadata.get('KEY'):
-                # Decode from base64 if needed
-                key_data = metadata['KEY']
-                if 'eyJ' in key_data:  # Base64 JSON
-                    try:
-                        decoded = base64.b64decode(key_data)
-                        key_json = json.loads(decoded)
-                        features['key'] = key_json.get('key', 'Unknown')
-                        has_mixedinkey = True
-                        print(f"  ✅ Using decoded MixedInKey Key: {features['key']}")
-                    except:
-                        pass
-            
-            # 3. ENERGY - Check for MixedInKey energy
-            if metadata.get('ENERGYLEVEL'):
-                features['energy_level'] = int(metadata['ENERGYLEVEL'])
-                features['energy'] = features['energy_level'] / 10.0
-                has_mixedinkey = True
-                print(f"  ✅ Using MixedInKey Energy: {features['energy_level']}")
-            elif metadata.get('ENERGY'):
-                # Decode from base64 if needed
-                energy_data = metadata['ENERGY']
-                if 'eyJ' in energy_data:  # Base64 JSON
-                    try:
-                        decoded = base64.b64decode(energy_data)
-                        energy_json = json.loads(decoded)
-                        features['energy_level'] = energy_json.get('energyLevel', 5)
-                        features['energy'] = features['energy_level'] / 10.0
-                        has_mixedinkey = True
-                        print(f"  ✅ Using decoded MixedInKey Energy: {features['energy_level']}")
-                    except:
-                        pass
-            
-            # 4. BEATGRID - Check for MixedInKey beat grid
-            if metadata.get('BEATGRID'):
-                beatgrid_data = metadata['BEATGRID']
-                if 'eyJ' in beatgrid_data:  # Base64 JSON
-                    try:
-                        decoded = base64.b64decode(beatgrid_data)
-                        beatgrid_json = json.loads(decoded)
-                        if beatgrid_json.get('source') == 'mixedinkey':
-                            features['tempo_stability'] = 0.95  # MixedInKey is very accurate
-                            features['has_beatgrid'] = True
-                            has_mixedinkey = True
-                            print(f"  ✅ Using MixedInKey BeatGrid")
-                    except:
-                        pass
-            
-            # 5. CUEPOINTS - Check for MixedInKey cue points
-            if metadata.get('CUEPOINTS'):
-                cuepoints_data = metadata['CUEPOINTS']
-                if 'eyJ' in cuepoints_data:  # Base64 JSON
-                    try:
-                        decoded = base64.b64decode(cuepoints_data)
-                        cuepoints_json = json.loads(decoded)
-                        if cuepoints_json.get('source') == 'mixedinkey':
-                            features['cue_points'] = cuepoints_json.get('cues', [])
-                            features['has_cuepoints'] = True
-                            has_mixedinkey = True
-                            print(f"  ✅ Using MixedInKey CuePoints: {len(features['cue_points'])} points")
-                    except:
-                        pass
-            
-            # 6. Copy other metadata
-            for key in ['title', 'artist', 'album', 'genre', 'year', 'duration']:
-                if metadata.get(key):
-                    features[key] = metadata[key]
+        # Check for MixedInKey data
+        has_mixedinkey = self._detect_mixedinkey(metadata)
         
-        # If we have MixedInKey data, fill in reasonable defaults for missing HAMMS dimensions
         if has_mixedinkey:
-            print("\n  🎯 MixedInKey data detected - using professional analysis")
+            logger.info(f"Using MixedInKey data for: {Path(file_path).name}")
+            result = self._process_mixedinkey_data(metadata)
+            result['analysis_source'] = 'mixedinkey'
+            result['source_confidence'] = 0.95  # High confidence for professional analysis
+            result['analysis_time'] = time.time() - start_time
             
-            # Fill in missing dimensions with reasonable defaults based on what we have
-            if 'bpm' in features and 'danceability' not in features:
-                # Estimate danceability from BPM
-                bpm = features['bpm']
-                if 120 <= bpm <= 130:
-                    features['danceability'] = 0.85  # House/Dance optimal
-                elif 85 <= bpm <= 100:
-                    features['danceability'] = 0.7   # Hip-hop range
-                elif 170 <= bpm <= 180:
-                    features['danceability'] = 0.8   # D&B range
-                else:
-                    features['danceability'] = 0.6
+            # Validate and normalize the data
+            result = self._validate_and_normalize(result)
             
-            # Default values for other dimensions (since MixedInKey doesn't provide them)
-            features['valence'] = features.get('valence', 0.6)
-            features['acousticness'] = features.get('acousticness', 0.1)
-            features['instrumentalness'] = features.get('instrumentalness', 0.7)
-            features['tempo_stability'] = features.get('tempo_stability', 0.9)
-            features['harmonic_complexity'] = features.get('harmonic_complexity', 0.5)
-            features['dynamic_range'] = features.get('dynamic_range', 0.5)
-            features['rhythmic_pattern'] = features.get('rhythmic_pattern', 0.6)
-            features['spectral_centroid'] = features.get('spectral_centroid', 0.5)
-            
+            logger.debug(f"MixedInKey analysis completed in {result['analysis_time']:.2f}s")
+            return result
         else:
-            # NO MixedInKey data - fall back to librosa analysis
-            print("\n  ⚠️ No MixedInKey data found - performing AI analysis")
-            print("  This will take 10-30 seconds...")
+            logger.info(f"No MixedInKey data found, calculating for: {Path(file_path).name}")
+            # Fall back to librosa calculation
+            result = self._calculate_with_librosa(file_path)
+            result['analysis_source'] = 'hamms'
+            result['source_confidence'] = 0.7  # Lower confidence for calculated
+            result['analysis_time'] = time.time() - start_time
             
-            try:
-                import librosa
-                # Load and analyze with librosa
-                y, sr = librosa.load(file_path, duration=120)
-                
-                # Calculate missing BPM
-                if 'bpm' not in features:
-                    tempo, _ = librosa.beat.beat_track(y=y, sr=sr)
-                    features['bpm'] = float(tempo)
-                    print(f"  Calculated BPM: {features['bpm']:.1f}")
-                
-                # Calculate missing key
-                if 'key' not in features:
-                    chroma = librosa.feature.chroma_stft(y=y, sr=sr)
-                    chroma_mean = np.mean(chroma, axis=1)
-                    key_index = np.argmax(chroma_mean)
-                    keys = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
-                    features['key'] = keys[key_index]
-                    print(f"  Calculated Key: {features['key']}")
-                
-                # Calculate missing energy
-                if 'energy' not in features:
-                    rms = librosa.feature.rms(y=y)
-                    features['energy'] = float(np.mean(rms)) * 2
-                    features['energy'] = np.clip(features['energy'], 0, 1)
-                    features['energy_level'] = int(features['energy'] * 10)
-                    print(f"  Calculated Energy: {features['energy']:.2f}")
-                
-                # Calculate other features
-                features['danceability'] = 0.7
-                features['valence'] = 0.5
-                features['acousticness'] = 0.2
-                features['instrumentalness'] = 0.6
-                features['tempo_stability'] = 0.8
-                features['harmonic_complexity'] = 0.5
-                features['dynamic_range'] = 0.5
-                features['rhythmic_pattern'] = 0.5
-                features['spectral_centroid'] = 0.5
-                
-            except Exception as e:
-                print(f"  ❌ Analysis failed: {e}")
-                # Fallback defaults
-                features['bpm'] = features.get('bpm', 120.0)
-                features['key'] = features.get('key', 'Am')
-                features['energy'] = features.get('energy', 0.5)
-                features['energy_level'] = features.get('energy_level', 5)
-                features['danceability'] = 0.7
-                features['valence'] = 0.5
-                features['acousticness'] = 0.2
-                features['instrumentalness'] = 0.6
-                features['tempo_stability'] = 0.8
-                features['harmonic_complexity'] = 0.5
-                features['dynamic_range'] = 0.5
-                features['rhythmic_pattern'] = 0.5
-                features['spectral_centroid'] = 0.5
+            logger.debug(f"HAMMS calculation completed in {result['analysis_time']:.2f}s")
+            return result
+    
+    def _detect_mixedinkey(self, metadata: Dict) -> bool:
+        """
+        Detect if file has MixedInKey tags
         
-        return features
+        Args:
+            metadata: Extracted metadata dict
+            
+        Returns:
+            True if MixedInKey data is present
+        """
+        # Check for MixedInKey specific tags
+        has_bpm = metadata.get('BPM') is not None
+        has_key = metadata.get('INITIALKEY') is not None
+        has_energy = metadata.get('ENERGYLEVEL') is not None
+        
+        # MixedInKey files typically have at least BPM and Key
+        return has_bpm and has_key
+    
+    def _process_mixedinkey_data(self, metadata: Dict) -> Dict[str, Any]:
+        """
+        Process and normalize MixedInKey data
+        
+        Args:
+            metadata: Metadata with MixedInKey tags
+            
+        Returns:
+            Normalized analysis data
+        """
+        result = {}
+        
+        # Extract BPM (already a float from metadata extractor)
+        bpm = metadata.get('BPM')
+        if bpm:
+            result['bpm'] = self._validate_bpm(float(bpm))
+        
+        # Extract and convert Camelot key
+        camelot_key = metadata.get('INITIALKEY')
+        if camelot_key:
+            result['camelot'] = str(camelot_key).upper()
+            result['key'] = self.CAMELOT_TO_KEY.get(result['camelot'], 'Am')
+        
+        # Extract and normalize energy (1-10 scale to 0.0-1.0)
+        energy = metadata.get('ENERGYLEVEL')
+        if energy:
+            try:
+                energy_int = int(energy)
+                result['energy_level'] = energy_int / 10.0  # Normalize to 0.0-1.0
+            except (ValueError, TypeError):
+                result['energy_level'] = 0.5  # Default middle energy
+        
+        # Add other metadata
+        result['title'] = metadata.get('title', 'Unknown')
+        result['artist'] = metadata.get('artist', 'Unknown')
+        result['album'] = metadata.get('album', 'Unknown')
+        result['genre'] = metadata.get('genre', 'Unknown')
+        result['duration'] = metadata.get('duration', 0)
+        
+        # Parse comment field for additional MixedInKey data
+        comment = metadata.get('comment', '')
+        if comment:
+            additional_data = self._parse_mixedinkey_comment(comment)
+            result.update(additional_data)
+        
+        return result
+    
+    def _parse_mixedinkey_comment(self, comment: str) -> Dict[str, Any]:
+        """
+        Parse MixedInKey data from comment field
+        Format: "8A - Energy 7" or similar
+        
+        Args:
+            comment: Comment field text
+            
+        Returns:
+            Parsed data dict
+        """
+        data = {}
+        
+        if not comment:
+            return data
+        
+        comment_upper = comment.upper()
+        
+        # Try to extract Camelot key from comment
+        import re
+        camelot_pattern = r'([1-9]|1[0-2])[AB]'
+        camelot_match = re.search(camelot_pattern, comment_upper)
+        if camelot_match:
+            data['camelot_from_comment'] = camelot_match.group()
+        
+        # Try to extract energy level
+        energy_pattern = r'ENERGY\s*(\d+)'
+        energy_match = re.search(energy_pattern, comment_upper)
+        if energy_match:
+            try:
+                energy = int(energy_match.group(1))
+                data['energy_from_comment'] = energy / 10.0
+            except ValueError:
+                pass
+        
+        return data
+    
+    def _validate_bpm(self, bpm: float, genre_hint: Optional[str] = None) -> float:
+        """
+        Validate and adjust BPM for half-time/double-time
+        
+        Args:
+            bpm: Original BPM value
+            genre_hint: Genre for context-aware adjustment
+            
+        Returns:
+            Validated BPM
+        """
+        if bpm < 60:
+            # Very slow, probably half-time notation
+            return bpm * 2
+        elif bpm > 200:
+            # Very fast, probably double-time notation
+            return bpm / 2
+        elif 70 <= bpm <= 90 and genre_hint and "drum" in genre_hint.lower() and "bass" in genre_hint.lower():
+            # D&B often written in half-time (85 BPM = 170 BPM)
+            return bpm * 2
+        elif 160 <= bpm <= 180 and genre_hint and "dubstep" in genre_hint.lower():
+            # Dubstep often written in double-time (170 BPM = 85 BPM)
+            return bpm / 2
+        
+        return bpm
+    
+    def _validate_and_normalize(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Validate and normalize all analysis data
+        
+        Args:
+            result: Raw analysis result
+            
+        Returns:
+            Validated and normalized result
+        """
+        # Ensure BPM is in valid range
+        if 'bpm' in result:
+            result['bpm'] = np.clip(result['bpm'], 60, 200)
+        
+        # Ensure energy is in valid range
+        if 'energy_level' in result:
+            result['energy_level'] = np.clip(result['energy_level'], 0.0, 1.0)
+        
+        # Ensure required fields have defaults
+        result.setdefault('bpm', 120.0)
+        result.setdefault('key', 'Am')
+        result.setdefault('camelot', '8A')
+        result.setdefault('energy_level', 0.5)
+        result.setdefault('danceability', 0.5)
+        result.setdefault('valence', 0.5)
+        
+        return result
+    
+    def _calculate_with_librosa(self, file_path: str) -> Dict[str, Any]:
+        """
+        Calculate audio features using librosa (fallback when no MixedInKey data)
+        
+        Args:
+            file_path: Path to audio file
+            
+        Returns:
+            Calculated analysis data
+        """
+        try:
+            import librosa
+            import warnings
+            warnings.filterwarnings('ignore', category=UserWarning)
+            
+            # Load audio with librosa
+            y, sr = librosa.load(file_path, sr=None, duration=60)  # Analyze first 60 seconds
+            
+            # Calculate tempo (BPM)
+            tempo, beats = librosa.beat.beat_track(y=y, sr=sr)
+            bpm = float(tempo)
+            
+            # Calculate energy (RMS)
+            rms = librosa.feature.rms(y=y)
+            energy = float(np.mean(rms))
+            energy_normalized = np.clip(energy * 10, 0.0, 1.0)  # Normalize to 0-1
+            
+            # Estimate key using chroma features
+            chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
+            key_index = np.argmax(np.mean(chroma, axis=1))
+            
+            # Map to musical keys
+            keys = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+            estimated_key = keys[key_index]
+            
+            # Determine major/minor (simplified)
+            # This is a very basic heuristic
+            major_profile = np.array([1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1])
+            minor_profile = np.array([1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0])
+            
+            chroma_vector = np.mean(chroma, axis=1)
+            major_corr = np.corrcoef(chroma_vector, np.roll(major_profile, key_index))[0, 1]
+            minor_corr = np.corrcoef(chroma_vector, np.roll(minor_profile, key_index))[0, 1]
+            
+            if minor_corr > major_corr:
+                estimated_key = estimated_key + 'm'
+            
+            # Convert to Camelot
+            camelot = self.KEY_TO_CAMELOT.get(estimated_key, '8A')
+            
+            # Calculate additional features
+            spectral_centroid = librosa.feature.spectral_centroid(y=y, sr=sr)
+            spectral_rolloff = librosa.feature.spectral_rolloff(y=y, sr=sr)
+            zero_crossing_rate = librosa.feature.zero_crossing_rate(y)
+            
+            return {
+                'bpm': self._validate_bpm(bpm),
+                'key': estimated_key,
+                'camelot': camelot,
+                'energy_level': energy_normalized,
+                'danceability': np.clip(energy_normalized * 1.2, 0.0, 1.0),
+                'valence': 0.5,  # Neutral, would need more complex analysis
+                'spectral_centroid': float(np.mean(spectral_centroid)) / sr,
+                'spectral_rolloff': float(np.mean(spectral_rolloff)) / sr,
+                'zero_crossing_rate': float(np.mean(zero_crossing_rate))
+            }
+            
+        except ImportError:
+            logger.error("Librosa not installed. Cannot calculate audio features.")
+            # Return defaults
+            return {
+                'bpm': 120.0,
+                'key': 'Am',
+                'camelot': '8A',
+                'energy_level': 0.5,
+                'danceability': 0.5,
+                'valence': 0.5
+            }
+        except Exception as e:
+            logger.error(f"Error calculating audio features: {e}")
+            # Return defaults
+            return {
+                'bpm': 120.0,
+                'key': 'Am',
+                'camelot': '8A',
+                'energy_level': 0.5,
+                'danceability': 0.5,
+                'valence': 0.5
+            }
+    
+    def normalize_mixedinkey_data(self, metadata: Dict) -> Dict[str, Any]:
+        """
+        Public method to normalize MixedInKey data from metadata
+        Used by HAMMS analyzer for integration
+        
+        Args:
+            metadata: Raw metadata with MixedInKey tags
+            
+        Returns:
+            Normalized data suitable for HAMMS
+        """
+        if self._detect_mixedinkey(metadata):
+            return self._process_mixedinkey_data(metadata)
+        return {}
