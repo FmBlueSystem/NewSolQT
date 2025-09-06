@@ -38,7 +38,7 @@ class VocalInstrumentAnalyzer:
             Dict with analysis results
         """
         if not LIBROSA_AVAILABLE:
-            return self._fallback_analysis()
+            raise ImportError("librosa is required for vocal/instrument analysis. Install with: pip install librosa")
         
         try:
             # Load audio
@@ -59,7 +59,7 @@ class VocalInstrumentAnalyzer:
             
         except Exception as e:
             logger.error(f"Error analyzing track: {e}")
-            return self._fallback_analysis()
+            raise  # Re-raise the exception
     
     def analyze_vocals(self, y: np.ndarray, sr: int) -> Dict:
         """
@@ -314,22 +314,3 @@ class VocalInstrumentAnalyzer:
         
         return result
     
-    def _fallback_analysis(self) -> Dict:
-        """Fallback when librosa is not available."""
-        return {
-            'vocal_characteristics': {
-                'has_vocals': None,
-                'vocal_gender': None,
-                'vocal_style': None,
-                'analysis_available': False
-            },
-            'instrumentation': {
-                'detected': [],
-                'confidence': {},
-                'analysis_available': False
-            },
-            'source_separation': {
-                'vocal_instrumental_ratio': None,
-                'analysis_available': False
-            }
-        }

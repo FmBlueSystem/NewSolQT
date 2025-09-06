@@ -29,6 +29,11 @@ class LyricsAnalyzerOpenAI:
             api_key: OpenAI API key. If not provided, looks for OPENAI_API_KEY env var
         """
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("OpenAI API key is REQUIRED. Set OPENAI_API_KEY environment variable.")
+        
+        if not OPENAI_AVAILABLE:
+            raise RuntimeError("OpenAI library is REQUIRED. Install with: pip install openai")
         
         if OPENAI_AVAILABLE and self.api_key:
             self.client = openai.OpenAI(api_key=self.api_key)
@@ -71,8 +76,10 @@ class LyricsAnalyzerOpenAI:
         Returns:
             Comprehensive analysis results
         """
-        if not self.enabled or not lyrics:
-            return self._fallback_analysis(lyrics, metadata)
+        if not self.enabled:
+            raise RuntimeError("OpenAI lyrics analysis is not enabled. API key required.")
+        if not lyrics:
+            raise ValueError("No lyrics provided for analysis.")
         
         try:
             # Prepare context
@@ -140,7 +147,7 @@ Return ONLY the JSON, no additional text."""
                     result = json.loads(result_text)
             except json.JSONDecodeError:
                 logger.warning("Failed to parse OpenAI response as JSON")
-                return self._fallback_analysis(lyrics, metadata)
+                raise  # Re-raise the exception
             
             # Add word count and other metrics
             result["word_count"] = len(lyrics.split())
@@ -152,7 +159,7 @@ Return ONLY the JSON, no additional text."""
             
         except Exception as e:
             logger.error(f"OpenAI analysis failed: {e}")
-            return self._fallback_analysis(lyrics, metadata)
+            raise  # Re-raise the exception
     
     def _find_lyrics_file(self, audio_file: str) -> Optional[str]:
         """
@@ -192,7 +199,7 @@ Return ONLY the JSON, no additional text."""
         Uses title, artist, and genre to infer context.
         """
         if not self.enabled:
-            return self._fallback_analysis("", metadata)
+            raise RuntimeError("OpenAI lyrics analysis is not enabled. API key required.")
         
         try:
             title = metadata.get("title", "Unknown")
@@ -243,77 +250,8 @@ Return ONLY the JSON."""
         except Exception as e:
             logger.debug(f"Metadata analysis failed: {e}")
         
-        return self._fallback_analysis("", metadata)
+        raise RuntimeError("Lyrics analysis failed - OpenAI required")
     
-    def _fallback_analysis(self, lyrics: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Fallback analysis using simple heuristics when OpenAI is not available.
-        """
-        result = {
-            "language": None,
-            "language_name": None,
-            "themes": [],
-            "mood": None,
-            "sentiment": "neutral",
-            "explicit_content": False,
-            "explicit_themes": [],
-            "context": {},
-            "emotions": [],
-            "topics": [],
-            "has_lyrics": bool(lyrics),
-            "analysis_method": "heuristic"
-        }
-        
-        if lyrics:
-            lyrics_lower = lyrics.lower()
-            
-            # Simple language detection
-            if any(word in lyrics_lower for word in ["love", "heart", "baby", "night", "time"]):
-                result["language"] = "en"
-                result["language_name"] = "English"
-            elif any(word in lyrics_lower for word in ["amor", "corazón", "noche", "vida", "baby"]):
-                result["language"] = "es"
-                result["language_name"] = "Spanish"
-            elif any(word in lyrics_lower for word in ["amour", "coeur", "nuit", "vie"]):
-                result["language"] = "fr"
-                result["language_name"] = "French"
-            
-            # Detect explicit content
-            explicit_words = ["fuck", "shit", "bitch", "ass", "damn", "hell"]
-            if any(word in lyrics_lower for word in explicit_words):
-                result["explicit_content"] = True
-                result["explicit_themes"] = ["profanity"]
-            
-            # Simple theme detection
-            if "love" in lyrics_lower or "heart" in lyrics_lower:
-                result["themes"].append("love")
-            if "party" in lyrics_lower or "dance" in lyrics_lower:
-                result["themes"].append("party")
-            if "money" in lyrics_lower or "cash" in lyrics_lower:
-                result["themes"].append("wealth")
-            
-            # Simple mood detection based on keywords
-            if any(word in lyrics_lower for word in ["happy", "joy", "celebrate", "party"]):
-                result["mood"] = "happy"
-                result["sentiment"] = "positive"
-            elif any(word in lyrics_lower for word in ["sad", "cry", "tears", "broken"]):
-                result["mood"] = "sad"
-                result["sentiment"] = "negative"
-            elif any(word in lyrics_lower for word in ["angry", "hate", "fight"]):
-                result["mood"] = "aggressive"
-                result["sentiment"] = "negative"
-        
-        # Use title for additional context
-        title = metadata.get("title", "").lower()
-        if "love" in title:
-            result["themes"].append("love")
-        if "party" in title or "dance" in title:
-            result["themes"].append("party")
-        
-        # Ensure themes list is unique
-        result["themes"] = list(set(result["themes"]))
-        
-        return result
     
     def analyze_batch(self, tracks: List[Dict[str, Any]], max_parallel: int = 5) -> List[Dict[str, Any]]:
         """
@@ -342,7 +280,7 @@ Return ONLY the JSON."""
                 logger.error(f"Failed to analyze track {track.get('id')}: {e}")
                 results.append({
                     "track_id": track.get("id"),
-                    "analysis": self._fallback_analysis("", track.get("metadata", {}))
+                    "analysis": {"error": str(e), "has_lyrics": False}
                 })
         
         return results

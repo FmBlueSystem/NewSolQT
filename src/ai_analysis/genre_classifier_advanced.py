@@ -152,7 +152,7 @@ class AdvancedGenreClassifier:
         
         # Fallback if no good match
         if not best_genre:
-            best_genre = cls._fallback_genre(bpm, energy)
+            raise ValueError("No genre match found - classification failed")
             best_subgenre = None
             best_score = 0.3
         
@@ -207,20 +207,6 @@ class AdvancedGenreClassifier:
                 best_match = subgenre
         
         return best_match, best_score
-    
-    @staticmethod
-    def _fallback_genre(bpm: float, energy: float) -> str:
-        """Simple fallback genre classification."""
-        if bpm < 90:
-            return "Hip Hop" if energy < 0.5 else "R&B"
-        elif bpm < 115:
-            return "Pop" if energy > 0.6 else "R&B"
-        elif bpm < 130:
-            return "Electronic"
-        elif bpm < 150:
-            return "Electronic" if energy > 0.7 else "Pop"
-        else:
-            return "Electronic"
     
     @staticmethod
     def _get_characteristics(bpm: float, energy: float, spectral: float) -> Dict[str, str]:

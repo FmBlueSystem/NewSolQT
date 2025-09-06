@@ -7,12 +7,8 @@ import numpy as np
 import json
 from typing import Dict, List, Optional, Tuple
 
-try:
-    from sklearn.cluster import KMeans
-    from sklearn.preprocessing import StandardScaler
-    HAS_SKLEARN = True
-except ImportError:
-    HAS_SKLEARN = False
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
 
 
 class ClusterEngine:
@@ -154,32 +150,25 @@ class ClusterEngine:
             # Convert to numpy array
             X = np.array(feature_matrix)
             
-            if HAS_SKLEARN:
-                # Standardize features
-                scaler = StandardScaler()
-                X_scaled = scaler.fit_transform(X)
-                
-                # Perform clustering
-                try:
-                    # Use n_init='auto' if available (sklearn >= 1.4)
-                    kmeans = KMeans(
-                        n_clusters=self.n_clusters,
-                        random_state=self.random_state,
-                        n_init='auto'
-                    )
-                except (TypeError, ValueError):
-                    # Fallback for older sklearn
-                    kmeans = KMeans(
-                        n_clusters=self.n_clusters,
-                        random_state=self.random_state,
-                        n_init=10
-                    )
-                
-                labels = kmeans.fit_predict(X_scaled)
-            else:
-                # Simple fallback clustering without sklearn
-                # Use simple distance-based grouping
-                labels = self._simple_clustering(X, self.n_clusters)
+            # Standardize features
+            scaler = StandardScaler()
+            X_scaled = scaler.fit_transform(X)
+            
+            # Perform clustering (handle sklearn versions for n_init)
+            try:
+                kmeans = KMeans(
+                    n_clusters=self.n_clusters,
+                    random_state=self.random_state,
+                    n_init='auto'
+                )
+            except (TypeError, ValueError):
+                kmeans = KMeans(
+                    n_clusters=self.n_clusters,
+                    random_state=self.random_state,
+                    n_init=10
+                )
+            
+            labels = kmeans.fit_predict(X_scaled)
             
             # Build cluster assignments
             assignments = {}
@@ -194,39 +183,7 @@ class ClusterEngine:
         finally:
             conn.close()
     
-    def _simple_clustering(self, X: np.ndarray, n_clusters: int) -> np.ndarray:
-        """
-        Simple clustering without sklearn.
-        Groups tracks by sorting on first principal feature.
-        """
-        n_samples = X.shape[0]
-        
-        # Normalize features manually
-        X_norm = X.copy()
-        for i in range(X.shape[1]):
-            col = X[:, i]
-            col_min = col.min()
-            col_max = col.max()
-            if col_max > col_min:
-                X_norm[:, i] = (col - col_min) / (col_max - col_min)
-        
-        # Simple approach: sort by weighted sum of features and divide into groups
-        # Weight first features more (BPM, key position most important)
-        weights = np.array([0.4, 0.3, 0.2] + [0.1 / (X.shape[1] - 3)] * (X.shape[1] - 3))
-        weights = weights[:X.shape[1]]
-        
-        scores = np.dot(X_norm, weights)
-        sorted_indices = np.argsort(scores)
-        
-        # Assign to clusters based on position in sorted list
-        labels = np.zeros(n_samples, dtype=int)
-        samples_per_cluster = n_samples // n_clusters
-        
-        for i, idx in enumerate(sorted_indices):
-            cluster_id = min(i // max(1, samples_per_cluster), n_clusters - 1)
-            labels[idx] = cluster_id
-        
-        return labels
+    # Removed simple fallback clustering: scikit-learn is required
     
     def get_cluster_stats(self, assignments: Dict[int, List[int]]) -> Dict:
         """

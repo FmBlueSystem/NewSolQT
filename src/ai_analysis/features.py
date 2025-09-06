@@ -27,7 +27,7 @@ def normalize_curve(curve: np.ndarray) -> np.ndarray:
     return (curve - cmin) / (cmax - cmin)
 
 
-def extract_audio_features(audio_path: str, *, fallback_bpm: Optional[float] = None) -> Dict[str, Any]:
+def extract_audio_features(audio_path: str) -> Dict[str, Any]:
     """Extract lightweight features with librosa if available.
 
     Returns a dict with optional keys; callers should handle absence gracefully.
@@ -36,8 +36,8 @@ def extract_audio_features(audio_path: str, *, fallback_bpm: Optional[float] = N
         import librosa
         y, sr = librosa.load(audio_path, sr=None, mono=True)
         # Tempo: do not recompute if provided (e.g., from Mixed In Key)
-        if fallback_bpm is not None:
-            tempo = float(fallback_bpm)
+        if tempo is None:
+            raise ValueError("Could not detect BPM")
         else:
             oenv = librosa.onset.onset_strength(y=y, sr=sr)
             tempo, _ = librosa.beat.beat_track(y=y, sr=sr, onset_envelope=oenv)

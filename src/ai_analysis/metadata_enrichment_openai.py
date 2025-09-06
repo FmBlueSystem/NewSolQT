@@ -36,15 +36,15 @@ class MetadataEnrichmentOpenAI:
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.model = model
         
-        if OPENAI_AVAILABLE and self.api_key:
-            self.client = openai.OpenAI(api_key=self.api_key)
-            self.enabled = True
-            logger.info(f"OpenAI enrichment enabled with model: {model}")
-        else:
-            self.client = None
-            self.enabled = False
-            if not self.api_key:
-                logger.warning("OpenAI API key not found. Set OPENAI_API_KEY environment variable.")
+        if not OPENAI_AVAILABLE:
+            raise ImportError("OpenAI library is required. Install with: pip install openai")
+        
+        if not self.api_key:
+            raise ValueError("OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass api_key parameter.")
+        
+        self.client = openai.OpenAI(api_key=self.api_key)
+        self.enabled = True
+        logger.info(f"OpenAI enrichment enabled with model: {model}")
     
     def enrich_track(self, track_data: Dict[str, Any], hamms_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -58,7 +58,7 @@ class MetadataEnrichmentOpenAI:
             Enriched metadata dictionary
         """
         if not self.enabled:
-            return self._fallback_enrichment(track_data, hamms_data)
+            raise RuntimeError("OpenAI enrichment is not enabled. Check API key configuration.")
         
         try:
             # Prepare comprehensive prompt
@@ -70,15 +70,8 @@ class MetadataEnrichmentOpenAI:
                 messages=[
                     {
                         "role": "system", 
-                        "content": """You are an expert music analyst, DJ, and musicologist with deep knowledge of:
-- All music genres and subgenres
-- Musical theory and composition
-- DJ mixing techniques and harmonic compatibility
-- Music history and cultural context
-- Commercial and underground music scenes
-- Multiple languages and international music
-
-Provide detailed, accurate analysis based on the given data."""
+                        "content": """You are a historically-accurate music analyst, DJ, and musicologist. 
+CRITICAL: Respect genre chronology and enforce temporal validation. Provide only valid JSON, no prose."""
                     },
                     {"role": "user", "content": prompt}
                 ],
@@ -89,12 +82,51 @@ Provide detailed, accurate analysis based on the given data."""
             # Parse response
             result_text = response.choices[0].message.content.strip()
             
-            # Extract JSON from response
+            # Try to extract and parse JSON from response
+            enriched_data = None
+            
+            # First try: Look for JSON block
             json_match = re.search(r'\{.*\}', result_text, re.DOTALL)
             if json_match:
-                enriched_data = json.loads(json_match.group())
-            else:
-                enriched_data = json.loads(result_text)
+                try:
+                    # Clean up common JSON errors
+                    json_str = json_match.group()
+                    # Remove trailing commas before closing braces/brackets
+                    json_str = re.sub(r',\s*([}\]])', r'\1', json_str)
+                    # Fix true/false literals
+                    json_str = re.sub(r'\btrue\b', 'true', json_str, flags=re.IGNORECASE)
+                    json_str = re.sub(r'\bfalse\b', 'false', json_str, flags=re.IGNORECASE)
+                    # Fix null literals
+                    json_str = re.sub(r'\bnull\b', 'null', json_str, flags=re.IGNORECASE)
+                    # Remove comments
+                    json_str = re.sub(r'//.*?\n', '', json_str)
+                    # Fix unquoted keys (basic approach)
+                    json_str = re.sub(r'(\w+):', r'"\1":', json_str)
+                    # Fix already quoted keys to avoid double quotes
+                    json_str = re.sub(r'""(\w+)"":', r'"\1":', json_str)
+                    enriched_data = json.loads(json_str)
+                except json.JSONDecodeError as e:
+                    logger.warning(f"Failed to parse JSON response: {e}")
+                    logger.debug(f"Problematic JSON: {json_str[:200]}...")
+            
+            # Fallback: Try parsing the whole response
+            if not enriched_data:
+                try:
+                    enriched_data = json.loads(result_text)
+                except json.JSONDecodeError as e:
+                    # Try one more time with aggressive cleaning
+                    try:
+                        # Extract just the JSON object, ignoring everything else
+                        clean_json = re.sub(r'^[^{]*', '', result_text)
+                        clean_json = re.sub(r'}[^}]*$', '}', clean_json)
+                        # Remove any remaining problematic characters
+                        clean_json = clean_json.replace('\n', ' ').replace('\r', '')
+                        enriched_data = json.loads(clean_json)
+                    except:
+                        # If all parsing attempts fail, raise an error (no fallback)
+                        logger.error(f"Failed to parse OpenAI response as JSON: {e}")
+                        logger.error(f"Response was: {result_text[:500]}...")
+                        raise ValueError(f"OpenAI returned invalid JSON response: {e}")
             
             # Add metadata about the enrichment
             enriched_data["enrichment_metadata"] = {
@@ -108,10 +140,10 @@ Provide detailed, accurate analysis based on the given data."""
             
         except Exception as e:
             logger.error(f"OpenAI enrichment failed: {e}")
-            return self._fallback_enrichment(track_data, hamms_data)
+            raise  # Re-raise the exception, no fallback
     
     def _build_enrichment_prompt(self, track_data: Dict[str, Any], hamms_data: Dict[str, Any]) -> str:
-        """Build comprehensive prompt for OpenAI analysis."""
+        """Build temporally strict prompt for historically-accurate genre classification."""
         
         # Extract key information
         title = track_data.get("title", "Unknown")
@@ -124,104 +156,90 @@ Provide detailed, accurate analysis based on the given data."""
         bpm = hamms_data.get("bpm", 0)
         key = hamms_data.get("key", "")
         energy = hamms_data.get("energy_level", 0)
+        # Compute Camelot from key when possible
+        camelot = ""
+        try:
+            from utils.music_keys import to_camelot
+            if key:
+                camelot = to_camelot(key) or ""
+            elif track_data.get('initial_key'):
+                camelot = to_camelot(track_data.get('initial_key')) or ""
+            elif track_data.get('camelot_key'):
+                camelot = track_data.get('camelot_key')
+        except Exception:
+            camelot = track_data.get('camelot_key', "")
         
         # Find lyrics if available
         lyrics_snippet = self._get_lyrics_snippet(track_data.get("file_path", ""))
         
-        prompt = f"""Analyze this track and provide comprehensive metadata enrichment:
+        # Build GENRE_TIMELINE header
+        genre_timeline = {
+            "Jazz": 1920, "Blues": 1920, "Soul": 1950, "R&B": 1940, "Rock": 1950, "Pop": 1950, "Funk": 1965, "Disco": 1973,
+            "Electronic": 1970, "Synthpop": 1978, "New Wave": 1978, "Post-disco": 1980, "Boogie": 1980, "Hip-Hop": 1979, "Electro": 1982,
+            "House": 1985, "Acid House": 1987, "Techno": 1988, "Deep House": 1988,
+            "Trance": 1990, "Hardcore": 1991, "Jungle": 1993, "Drum & Bass": 1995, "UK Garage": 1995, "Tech House": 1996, "Progressive House": 1992, "Trip-Hop": 1991,
+            "Dubstep": 2000, "Grime": 2002, "Electro House": 2004, "Progressive Trance": 2000, "Minimal Techno": 2000, "Reggaeton": 1990,
+            "Trap": 2012, "Future Bass": 2013, "Future House": 2013, "Tropical House": 2014, "Slap House": 2019, "Phonk": 2018
+        }
 
-TRACK INFORMATION:
-- Title: {title}
-- Artist: {artist}
-- Album: {album}
-- Year: {year}
-- Duration: {duration} seconds
+        # Compose prompt per user's temporal validation spec
+        prompt = f"""
+SYSTEM
+You are a historically-accurate music analyst. CRITICAL: Respect genre chronology.
 
-HAMMS ANALYSIS (Already completed):
-- BPM: {bpm}
-- Key: {key}
-- Energy Level: {energy}/10
+GENRE_TIMELINE - Strict temporal availability (first year usable):
+{json.dumps(genre_timeline, ensure_ascii=False)}
 
-LYRICS SNIPPET (if available):
-{lyrics_snippet if lyrics_snippet else "No lyrics available"}
+TEMPORAL VALIDATION RULES:
+1. NEVER assign a genre that didn't exist when the track was produced
+2. If year < genre_origin_year, that genre is INVALID
+3. For tracks from 1970-1984: NO House, NO Techno, NO Trance
+4. For tracks from 1985-1989: House OK, but NO Trance, NO Drum & Bass
+5. For tracks pre-2000: NO Dubstep, NO Trap, NO Future genres
 
-Based on this information, provide a comprehensive analysis in the following JSON format:
+Genre Timeline Reference:
+- Pre-1985: Disco, Funk, Soul, R&B, Rock, Pop, New Wave, Synthpop, Electronic
+- 1985-1989: + House (Chicago), Acid House, early Techno (Detroit)
+- 1990-1999: + Trance, Jungle, Drum & Bass, UK Garage, Tech House
+- 2000-2009: + Dubstep, Electro House, Minimal Techno, Grime
+- 2010-2019: + Trap, Future Bass, Future House, Tropical House
+- 2020+: All modern variants available
 
+Historical Context Examples:
+- 1979 track with 4/4 beat, 120 BPM → "Disco" NOT "House"
+- 1983 electronic track → "Synthpop" or "Electro" NOT "Techno"
+- 1987 Chicago track → "House" or "Acid House" OK
+- 1994 breakbeat track → "Jungle" NOT "Drum & Bass" (too early)
+
+When analyzing:
+Year: {year} ← This determines available genres!
+
+If track year is 1985 and sounds like House → classify as "Disco" or "Post-disco"
+If track year is 1975 and electronic → classify as "Electronic" or "Experimental"
+
+USER
+Analyze: {title} - {artist}
+YEAR: {year} ← CRITICAL for classification
+BPM: {bpm} | Key: {key} | Camelot: {camelot} | Energy: {energy}/10
+
+Return historically-accurate classification considering the year {year}:
 {{
-    "genre": {{
-        "primary": "Main genre",
-        "secondary": "Secondary genre if applicable",
-        "subgenre": "Specific subgenre",
-        "micro_genre": "Very specific style/movement",
-        "genre_confidence": 0.0-1.0
-    }},
-    "mood_analysis": {{
-        "primary_mood": "Main emotional mood",
-        "secondary_moods": ["list", "of", "secondary", "moods"],
-        "energy_description": "Description of energy level",
-        "emotional_valence": "positive/negative/neutral/mixed",
-        "arousal_level": "high/medium/low",
-        "danceability": "very danceable/danceable/moderate/not danceable"
-    }},
-    "context": {{
-        "era": "Musical era (e.g., '2010s', 'late 90s')",
-        "scene": "Music scene/movement",
-        "cultural_origin": "Cultural/geographic origin",
-        "influences": ["list", "of", "musical", "influences"],
-        "similar_artists": ["list", "of", "similar", "artists"],
-        "production_style": "Production characteristics"
-    }},
-    "use_cases": {{
-        "best_time_to_play": "peak time/warm up/cool down/after hours",
-        "venue_type": ["club", "festival", "radio", "lounge", "gym"],
-        "mixing_energy_position": "opener/builder/peak/breakdown/closer",
-        "compatible_genres": ["genres", "that", "mix", "well"],
-        "avoid_mixing_with": ["incompatible", "genres"]
-    }},
-    "technical_analysis": {{
-        "structure_type": "verse-chorus/build-drop/loop-based/other",
-        "arrangement_style": "minimal/layered/complex",
-        "production_era": "Sounds like it was produced in...",
-        "mastering_characteristics": "loud/dynamic/compressed/vintage",
-        "signature_elements": ["distinctive", "sounds", "or", "techniques"]
-    }},
-    "commercial_analysis": {{
-        "target_audience": "Description of target listeners",
-        "market_position": "mainstream/underground/crossover/niche",
-        "chart_potential": "high/medium/low/none",
-        "streaming_playlist_fit": ["playlist", "types", "it", "fits"],
-        "radio_format": "Format if radio-friendly, null if not"
-    }},
-    "lyrics_analysis": {{
-        "language": "Primary language code",
-        "themes": ["main", "lyrical", "themes"],
-        "explicit_content": true/false,
-        "narrative_style": "storytelling/abstract/repetitive/instrumental",
-        "message_tone": "celebratory/introspective/aggressive/romantic/neutral"
-    }},
-    "dj_mixing_notes": {{
-        "mix_in_point": "Suggestion for where to start mixing in",
-        "mix_out_point": "Suggestion for where to mix out",
-        "key_compatible_keys": ["List of harmonic keys that work well"],
-        "bpm_range_compatible": "{{"min": X, "max": Y}}",
-        "energy_transition": "How to manage energy when mixing",
-        "special_considerations": "Any special mixing notes"
-    }},
-    "tags": ["comprehensive", "list", "of", "descriptive", "tags"],
-    "quality_score": {{
-        "production": 0-10,
-        "creativity": 0-10,
-        "commercial_appeal": 0-10,
-        "dj_utility": 0-10,
-        "overall": 0-10
-    }},
-    "ai_confidence": 0.0-1.0,
-    "analysis_notes": "Any additional observations or context"
+  "classification": {{
+    "primary_genre": "MUST exist in year {year}",
+    "subgenre": "period-appropriate style",
+    "era_context": "accurate to {year}",
+    "confidence": 0.00-1.00
+  }},
+  "temporal_validation": {{
+    "year_analyzed": {year},
+    "genres_available_in_this_year": ["list valid genres for {year}"],
+    "classification_rationale": "why this genre fits the era"
+  }}
 }}
-
-Provide ONLY the JSON response, no additional text. Be specific and accurate based on the actual track data."""
+"""
         
         return prompt
+    
     
     def _get_lyrics_snippet(self, file_path: str, max_lines: int = 8) -> Optional[str]:
         """Get a snippet of lyrics from associated .lrc file if available."""
@@ -249,58 +267,6 @@ Provide ONLY the JSON response, no additional text. Be specific and accurate bas
         
         return None
     
-    def _fallback_enrichment(self, track_data: Dict[str, Any], hamms_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Fallback enrichment using heuristics when OpenAI is not available."""
-        
-        bpm = hamms_data.get("bpm", 120)
-        energy = hamms_data.get("energy_level", 5) / 10.0
-        key = hamms_data.get("key", "")
-        
-        # Simple genre inference
-        if bpm < 90:
-            genre = "Hip Hop" if energy < 0.5 else "Trap"
-        elif bpm < 115:
-            genre = "Reggaeton" if energy > 0.6 else "R&B"
-        elif bpm < 130:
-            genre = "House"
-        elif bpm < 150:
-            genre = "Techno" if energy > 0.7 else "Tech House"
-        else:
-            genre = "Drum & Bass"
-        
-        # Simple mood inference
-        if energy < 0.4:
-            mood = "chill"
-        elif energy < 0.6:
-            mood = "groovy"
-        elif energy < 0.8:
-            mood = "energetic"
-        else:
-            mood = "intense"
-        
-        return {
-            "genre": {
-                "primary": genre,
-                "secondary": None,
-                "subgenre": None,
-                "genre_confidence": 0.5
-            },
-            "mood_analysis": {
-                "primary_mood": mood,
-                "energy_description": f"Energy level {int(energy * 10)}/10",
-                "danceability": "danceable" if bpm >= 120 and bpm <= 130 else "moderate"
-            },
-            "use_cases": {
-                "best_time_to_play": "warm up" if energy < 0.6 else "peak time",
-                "venue_type": ["club"] if bpm >= 120 else ["lounge", "radio"]
-            },
-            "tags": [genre.lower(), mood, f"{int(bpm)}bpm"],
-            "enrichment_metadata": {
-                "method": "heuristic",
-                "timestamp": datetime.now().isoformat(),
-                "version": "1.0"
-            }
-        }
     
     def batch_enrich(self, db_path: str, limit: Optional[int] = None) -> int:
         """
@@ -364,25 +330,118 @@ Provide ONLY the JSON response, no additional text. Be specific and accurate bas
     def _store_enrichment(self, conn: sqlite3.Connection, track_id: int, enriched_data: Dict[str, Any]):
         """Store enriched data in the ai_analysis table."""
         
-        # Extract and format data for storage
-        genre_data = enriched_data.get("genre", {})
-        mood_data = enriched_data.get("mood_analysis", {})
-        context_data = enriched_data.get("context", {})
-        use_cases = enriched_data.get("use_cases", {})
-        lyrics_data = enriched_data.get("lyrics_analysis", {})
+        # Extract and format data for storage with normalization
+        def _norm_genre(g: Any, sub: Any = None) -> Optional[str]:
+            if not g:
+                return None
+            s = g
+            if isinstance(s, dict):
+                s = s.get('primary') or s.get('genre') or s.get('name')
+            if not s:
+                return None
+            s = str(s).strip()
+            m = s.lower()
+            mapping = {
+                'pop disco': 'Disco',
+                'disco pop': 'Disco',
+                'dance pop': 'Dance',
+                'rnb': 'R&B',
+                'rhythm and blues': 'R&B',
+                'softrock': 'Soft Rock',
+                'soft rock': 'Soft Rock',
+            }
+            # If subgenre signals disco family, choose Boogie for mid-tempo, else Disco
+            try:
+                sub_s = None
+                if isinstance(sub, dict):
+                    sub_s = sub.get('subgenre') or sub.get('secondary')
+                elif isinstance(sub, str):
+                    sub_s = sub
+                if sub_s:
+                    sm = str(sub_s).lower()
+                    if 'boogie' in sm:
+                        return 'Boogie'
+                    if 'post-disco' in sm or 'disco' in sm:
+                        return 'Disco'
+                # Also force Disco if primary contains those cues
+                if 'boogie' in m:
+                    return 'Boogie'
+                if 'post-disco' in m:
+                    return 'Disco'
+            except Exception:
+                pass
+            return mapping.get(m, s)
+
+        def _norm_sub(g: Any) -> Optional[str]:
+            if isinstance(g, dict):
+                val = g.get('subgenre') or g.get('secondary')
+            else:
+                val = None
+            if not val:
+                return None
+            val = str(val).strip()
+            m = val.lower()
+            mapping = {
+                'pop disco': 'Disco',
+                'disco pop': 'Disco',
+                'dance pop': 'Dance',
+            }
+            return mapping.get(m, val)
+
+        # Support both the comprehensive schema and the temporal 'classification' schema
+        if 'classification' in enriched_data and isinstance(enriched_data['classification'], dict):
+            cls = enriched_data['classification']
+            # Build a pseudo-genre dict from classification
+            genre_data = {
+                'primary': cls.get('primary_genre'),
+                'subgenre': cls.get('subgenre')
+            }
+            # Also inject era into a context-like dict
+            context_data = { 'era': cls.get('era_context') }
+            mood_data = {}
+            use_cases = {}
+            lyrics_data = {}
+        else:
+            genre_data = enriched_data.get("genre", {})
+            mood_data = enriched_data.get("mood_analysis", {})
+            context_data = enriched_data.get("context", {})
+            use_cases = enriched_data.get("use_cases", {})
+            lyrics_data = enriched_data.get("lyrics_analysis", {})
         
         cursor = conn.cursor()
+        # Optional temporal validation block
+        temporal_json = None
+        try:
+            if 'temporal_validation' in enriched_data:
+                temporal_json = json.dumps(enriched_data.get('temporal_validation', {}))
+        except Exception:
+            temporal_json = None
+
+        # HAMMS validator (compute our own validation summary)
+        hamms_validation = None
+        try:
+            from ai_analysis.hamms_validator import validate_hamms_genre_compatibility
+            hamms_validation = validate_hamms_genre_compatibility(
+                {
+                    'bpm': hamms_data.get('bpm') if 'hamms_data' in locals() else None,
+                    'energy_level': hamms_data.get('energy_level') if 'hamms_data' in locals() else None,
+                },
+                enriched_data
+            )
+        except Exception:
+            hamms_validation = None
+
         cursor.execute("""
             INSERT OR REPLACE INTO ai_analysis (
                 track_id, genre, subgenre, mood, 
                 language, explicit, era, tags,
                 context_tags, quality_metrics, ai_version,
-                analysis_date
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                analysis_date, temporal_validation, hamms_validation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             track_id,
-            genre_data.get("primary"),
-            genre_data.get("subgenre"),
+            _norm_genre(genre_data, genre_data),
+            _norm_sub(genre_data),
             mood_data.get("primary_mood"),
             lyrics_data.get("language"),
             1 if lyrics_data.get("explicit_content") else 0,
@@ -391,5 +450,7 @@ Provide ONLY the JSON response, no additional text. Be specific and accurate bas
             json.dumps(use_cases),
             json.dumps(enriched_data.get("quality_score", {})),
             enriched_data.get("enrichment_metadata", {}).get("version", "2.0"),
-            datetime.now().isoformat()
+            datetime.now().isoformat(),
+            temporal_json,
+            json.dumps(hamms_validation) if hamms_validation is not None else None
         ))

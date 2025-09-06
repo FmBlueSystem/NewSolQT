@@ -39,7 +39,7 @@ class StructureDetector:
         """
         if not HAS_LIBROSA:
             # Fallback without librosa
-            return self._analyze_fallback(filepath)
+            raise ImportError("librosa is required for structure detection")
         
         try:
             # Load audio
@@ -81,89 +81,7 @@ class StructureDetector:
             print(f"Structure analysis error: {e}")
             return self._empty_result()
     
-    def _analyze_fallback(self, filepath: str) -> dict:
-        """
-        Fallback analysis without librosa.
-        """
-        try:
-            import soundfile as sf
-            
-            # Read audio
-            data, sr = sf.read(filepath)
-            
-            if len(data.shape) > 1:
-                # Convert to mono
-                data = np.mean(data, axis=1)
-            
-            duration = len(data) / sr
-            
-            if duration < 1:
-                return self._empty_result()
-            
-            # Simple energy-based segmentation
-            window_size = sr // 2  # 0.5 second windows
-            n_windows = len(data) // window_size
-            
-            if n_windows < 4:
-                # Too short for meaningful segmentation
-                segments = [
-                    {'label': 'full', 'start_sec': 0, 'end_sec': duration, 'energy_mean': 0.5}
-                ]
-            else:
-                # Divide into 4 equal segments
-                segment_duration = duration / 4
-                segments = []
-                labels = ['intro', 'verse', 'chorus', 'outro']
-                
-                for i, label in enumerate(labels):
-                    start = i * segment_duration
-                    end = (i + 1) * segment_duration if i < 3 else duration
-                    
-                    # Calculate mean energy for segment
-                    start_idx = int(start * sr)
-                    end_idx = int(end * sr)
-                    segment_data = data[start_idx:end_idx]
-                    energy = np.sqrt(np.mean(segment_data ** 2)) if len(segment_data) > 0 else 0
-                    
-                    segments.append({
-                        'label': label,
-                        'start_sec': start,
-                        'end_sec': end,
-                        'energy_mean': min(1.0, energy * 2)  # Normalize roughly
-                    })
-            
-            # Simple transition points at segment boundaries
-            transition_points = [seg['start_sec'] for seg in segments[1:]]
-            
-            # Simple energy curve (10 points)
-            n_points = min(40, int(duration * 4))  # ~4Hz
-            energy_curve = []
-            for i in range(n_points):
-                t = i * duration / n_points
-                idx = int(t * sr)
-                window_start = max(0, idx - window_size // 2)
-                window_end = min(len(data), idx + window_size // 2)
-                window_data = data[window_start:window_end]
-                energy = np.sqrt(np.mean(window_data ** 2)) if len(window_data) > 0 else 0
-                energy_curve.append(min(1.0, energy * 2))
-            
-            return {
-                'segments': segments,
-                'transition_points': transition_points,
-                'energy_curve': energy_curve
-            }
-            
-        except Exception as e:
-            print(f"Fallback analysis error: {e}")
-            return self._empty_result()
     
-    def _empty_result(self) -> dict:
-        """Return empty result structure."""
-        return {
-            'segments': [],
-            'transition_points': [],
-            'energy_curve': []
-        }
     
     def _compute_novelty(self, features: np.ndarray) -> np.ndarray:
         """Compute novelty curve from spectral features."""
