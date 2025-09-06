@@ -1,0 +1,21 @@
+Component,Key/Section,Current Summary,Proposed Change,Rationale,Impact,Owner,Status
+System,Role,Historically-accurate analyst; JSON-only; strict chronology,,,,,Open
+System,Constraints,Floats 0.00–1.00; null for N/A; >=3 list items,,,,,Open
+Temporal Rules,Rules 1–5,Never assign future genres; decade blocks,,,,,Open
+Timeline,GENRE_TIMELINE,First-availability years (e.g., Disco 1973; House 1985),,,,,Open
+Authentic Terms,AUTHENTIC_GENRE_TERMS 70s,Primary Disco/Funk/Soul/...; Sub Euro/Philly/Munich/Space Disco,,,,,Open
+Authentic Terms,AUTHENTIC_GENRE_TERMS 80s,Primary Pop/Rock/R&B/Hip-Hop/House/Techno (year-gated); Sub Italo/Hi-NRG/Freestyle,,,,,Open
+Authentic Terms,AUTHENTIC_GENRE_TERMS 90s,Primary House/Techno/Trance/DnB; Sub Deep/Tech/Prog House; Jungle; UKG,,,,,Open
+Historical Subgenres,70s,Disco->Philadelphia/Munich/Euro/Space; Funk->P-Funk/Jazz-Funk,,,,,Open
+Historical Subgenres,80s,House->Chicago/Garage/Acid; Synthpop->New Romantic/Darkwave,,,,,Open
+Historical Subgenres,90s,House->Deep/Tech/Prog/Tribal; Techno->Minimal/Hard/Acid,,,,,Open
+Period Mood,70s,groovy/funky/mellow; cosmic/sensual,,,,,Open
+Period Mood,80s,synthetic/robotic; neon/romantic,,,,,Open
+Period Mood,90s,euphoric/underground/rave; warehouse/tribal,,,,,Open
+Period Mood,2000s,minimal/electro/blog house; digital/nostalgic,,,,,Open
+Lyrical Context,70s,disco liberation; Studio 54 refs; era slang,,,,,Open
+Lyrical Context,80s,material world; MTV/Walkman; new wave poetry,,,,,Open
+Lyrical Context,90s,PLUR; warehouse parties; MC chants,,,,,Open
+Output Schema,Classification,{classification, temporal_validation} JSON only,,,,,Open
+Output Schema,Mood/Lyrics,Period vocabulary only; no modern slang,,,,,Open
+Normalizations,Mapping,Pop Disco->Disco; Dance Pop->Dance; rnb->R&B; Soft rock->Soft Rock,,,,,Open
