@@ -1,0 +1,306 @@
+# HAMMS V4 API Kubernetes Deployment
+# Production-ready configuration with autoscaling and monitoring
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hamms-api
+
+---
+# ConfigMap for API configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hamms-api-config
+  namespace: hamms-api
+data:
+  API_HOST: "0.0.0.0"
+  API_PORT: "8000"
+  API_WORKERS: "4"
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  MAX_CONCURRENT_ANALYSES: "10"
+  CACHE_ENABLED: "true"
+  CACHE_TTL: "300"
+  RATE_LIMIT_ENABLED: "true"
+  RATE_LIMIT_CALLS: "100"
+  RATE_LIMIT_PERIOD: "60"
+  METRICS_ENABLED: "true"
+  LOGGING_LEVEL: "INFO"
+
+---
+# Secret for sensitive data
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hamms-api-secrets
+  namespace: hamms-api
+type: Opaque
+data:
+  # Base64 encoded values (replace with actual values)
+  OPENAI_API_KEY: "" # echo -n "your-api-key" | base64
+
+---
+# Redis Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: hamms-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: redis-storage
+          mountPath: /data
+        command:
+        - redis-server
+        - --appendonly
+        - "yes"
+        - --maxmemory
+        - "2gb"
+        - --maxmemory-policy
+        - "allkeys-lru"
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: redis-storage
+        persistentVolumeClaim:
+          claimName: redis-pvc
+
+---
+# Redis Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-service
+  namespace: hamms-api
+spec:
+  selector:
+    app: redis
+  ports:
+  - port: 6379
+    targetPort: 6379
+  type: ClusterIP
+
+---
+# PersistentVolumeClaim for Redis
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-pvc
+  namespace: hamms-api
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# HAMMS API Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hamms-api
+  namespace: hamms-api
+  labels:
+    app: hamms-api
+    version: v4
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: hamms-api
+  template:
+    metadata:
+      labels:
+        app: hamms-api
+        version: v4
+    spec:
+      containers:
+      - name: api
+        image: hamms-api:v4.0.0  # Replace with your registry
+        ports:
+        - containerPort: 8000
+          name: http
+        envFrom:
+        - configMapRef:
+            name: hamms-api-config
+        - secretRef:
+            name: hamms-api-secrets
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: music-library
+          mountPath: /app/music_library.db
+          subPath: music_library.db
+      volumes:
+      - name: music-library
+        persistentVolumeClaim:
+          claimName: music-library-pvc
+
+---
+# PersistentVolumeClaim for Music Library
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: music-library-pvc
+  namespace: hamms-api
+spec:
+  accessModes:
+  - ReadWriteMany
+  resources:
+    requests:
+      storage: 50Gi
+
+---
+# Service for API
+apiVersion: v1
+kind: Service
+metadata:
+  name: hamms-api-service
+  namespace: hamms-api
+  labels:
+    app: hamms-api
+spec:
+  selector:
+    app: hamms-api
+  ports:
+  - port: 80
+    targetPort: 8000
+    name: http
+  type: LoadBalancer
+
+---
+# HorizontalPodAutoscaler
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: hamms-api-hpa
+  namespace: hamms-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: hamms-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 30
+      - type: Pods
+        value: 5
+        periodSeconds: 30
+
+---
+# NetworkPolicy for security
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hamms-api-network-policy
+  namespace: hamms-api
+spec:
+  podSelector:
+    matchLabels:
+      app: hamms-api
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: {}
+    ports:
+    - protocol: TCP
+      port: 8000
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    ports:
+    - protocol: TCP
+      port: 6379
+  - to:
+    - podSelector: {}
+    ports:
+    - protocol: TCP
+      port: 53  # DNS
+    - protocol: UDP
+      port: 53  # DNS

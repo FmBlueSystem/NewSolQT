@@ -1,0 +1,24 @@
+{
+  "feature_flags": {
+    "ENABLE_SMART_GROUPING": true,
+    "ENABLE_AI_ENRICHMENT": true,
+    "ENABLE_CACHE": true,
+    "ENABLE_ADVANCED_GROUPING": false,
+    "ENABLE_LYRICS_ANALYSIS": false,
+    "ENABLE_MOOD_VECTORS": false,
+    "ENABLE_SIMILARITY_MATRIX": false,
+    "ENABLE_BATCH_PROCESSING": true,
+    "ENABLE_PARALLEL_ANALYSIS": true,
+    "ENABLE_OPENAI_INTEGRATION": false,
+    "MAX_GROUPING_ITEMS": 10000,
+    "GROUPING_CACHE_TTL": 3600,
+    "AI_ANALYSIS_TIMEOUT": 30,
+    "BATCH_SIZE": 10
+  },
+  "metadata": {
+    "version": "1.0.0",
+    "description": "Feature flags for smart grouping system",
+    "created_at": "2025-09-06",
+    "environment": "development"
+  }
+}
