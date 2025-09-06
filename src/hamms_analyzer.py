@@ -56,37 +56,20 @@ class HAMMSAnalyzer:
     
     def __init__(self, db_path=None):
         """Initialize HAMMS analyzer with database connection"""
-        # Prefer explicit path; else HOME; fallback to CWD in sandbox/tests
+        # Use project-local database by default (consistent with MusicDatabase)
         if db_path is None:
-            try:
-                db_dir = Path.home() / '.music_player_qt'
-                db_dir.mkdir(parents=True, exist_ok=True)
-                db_path = db_dir / 'music_library.db'
-            except Exception:
-                db_dir = Path.cwd() / '.music_player_qt'
-                db_dir.mkdir(parents=True, exist_ok=True)
-                db_path = db_dir / 'music_library.db'
+            import os
+            project_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            db_path = project_dir / 'music_library.db'
 
         self.db_path = db_path
+        self.conn = sqlite3.connect(str(self.db_path))
+        self.conn.row_factory = sqlite3.Row
         try:
-            self.conn = sqlite3.connect(str(self.db_path))
-            self.conn.row_factory = sqlite3.Row
-            try:
-                self.conn.execute('PRAGMA foreign_keys=ON')
-            except Exception:
-                pass
-            self._init_hamms_tables()
-        except Exception as e:
-            # Fallback to in-memory DB for restricted environments/tests
-            logger.warning(f"Falling back to in-memory HAMMS DB due to: {e}")
-            self.db_path = ':memory:'
-            self.conn = sqlite3.connect(':memory:')
-            self.conn.row_factory = sqlite3.Row
-            try:
-                self.conn.execute('PRAGMA foreign_keys=ON')
-            except Exception:
-                pass
-            self._init_hamms_tables()
+            self.conn.execute('PRAGMA foreign_keys=ON')
+        except Exception:
+            pass
+        self._init_hamms_tables()
         # Simple in-memory LRU caches
         self._vector_cache: OrderedDict[str, np.ndarray] = OrderedDict()
         self._compat_cache: OrderedDict[str, Dict] = OrderedDict()
@@ -95,10 +78,84 @@ class HAMMSAnalyzer:
     
     def _init_hamms_tables(self):
         """Create HAMMS v3.0 database tables"""
+        # Check if table exists and has correct schema
+        cursor = self.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='hamms_advanced'")
+        if cursor.fetchone():
+            # Table exists, verify it has all required columns with correct types
+            cursor = self.conn.execute("PRAGMA table_info(hamms_advanced)")
+            columns = {col[1]: col[2] for col in cursor.fetchall()}
+            
+            # Check for all required columns and correct types
+            required_schema = {
+                'track_id': 'INTEGER',
+                'file_id': 'INTEGER', 
+                'vector_12d': 'TEXT',
+                'vector_pca': 'TEXT',
+                'rhythmic_pattern': 'TEXT',
+                'spectral_features': 'TEXT',
+                'tempo_stability': 'REAL',
+                'harmonic_complexity': 'REAL',
+                'dynamic_range': 'REAL',
+                'energy_curve': 'TEXT',
+                'transition_points': 'TEXT',
+                'genre_cluster': 'INTEGER',
+                'ml_confidence': 'REAL',
+                'created_at': 'TIMESTAMP'
+            }
+            
+            schema_valid = True
+            for col_name, col_type in required_schema.items():
+                if col_name not in columns:
+                    schema_valid = False
+                    break
+                # Check type compatibility (allow variations like INTEGER vs INT)
+                db_type = columns[col_name].upper()
+                expected_type = col_type.upper()
+                if not (db_type == expected_type or 
+                       (expected_type == 'INTEGER' and db_type in ['INT', 'INTEGER']) or
+                       (expected_type == 'REAL' and db_type in ['REAL', 'FLOAT', 'NUMERIC']) or
+                       (expected_type == 'TEXT' and db_type in ['TEXT', 'VARCHAR', 'CHAR']) or
+                       (expected_type == 'TIMESTAMP' and db_type in ['TIMESTAMP', 'DATETIME', 'TEXT'])):
+                    schema_valid = False
+                    break
+            
+            if schema_valid:
+                logger.info("HAMMS table schema verified successfully")
+                # Backfill any NULL file_id values for compatibility
+                try:
+                    self.conn.execute('UPDATE hamms_advanced SET file_id = track_id WHERE file_id IS NULL')
+                    self.conn.commit()
+                except Exception:
+                    pass
+                return
+            else:
+                logger.warning("hamms_advanced table has old schema, migration needed")
+                # Try minimal migrations: add missing columns if safe
+                try:
+                    cursor = self.conn.execute("PRAGMA table_info(hamms_advanced)")
+                    existing_cols = {col[1] for col in cursor.fetchall()}
+                    additions = [
+                        ('vector_pca', 'TEXT'),
+                        ('rhythmic_pattern', 'TEXT'),
+                        ('spectral_features', 'TEXT'),
+                        ('created_at', "TIMESTAMP DEFAULT CURRENT_TIMESTAMP"),
+                    ]
+                    for name, decl in additions:
+                        if name not in existing_cols:
+                            self.conn.execute(f"ALTER TABLE hamms_advanced ADD COLUMN {name} {decl}")
+                    # Backfill file_id
+                    if 'file_id' in existing_cols:
+                        self.conn.execute('UPDATE hamms_advanced SET file_id = track_id WHERE file_id IS NULL')
+                    self.conn.commit()
+                except Exception:
+                    pass
+                return
+        
         # HAMMS advanced analysis table
         self.conn.execute('''
             CREATE TABLE IF NOT EXISTS hamms_advanced (
-                file_id INTEGER PRIMARY KEY,
+                track_id INTEGER PRIMARY KEY,
+                file_id INTEGER,
                 vector_12d TEXT,
                 vector_pca TEXT,
                 rhythmic_pattern TEXT,
@@ -111,7 +168,7 @@ class HAMMSAnalyzer:
                 genre_cluster INTEGER,
                 ml_confidence REAL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (file_id) REFERENCES tracks(id) ON DELETE CASCADE
+                FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
             )
         ''')
         
@@ -146,11 +203,17 @@ class HAMMSAnalyzer:
         ''')
         
         # Add indices for performance
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_hamms_track_id ON hamms_advanced(track_id)')
         self.conn.execute('CREATE INDEX IF NOT EXISTS idx_hamms_file_id ON hamms_advanced(file_id)')
         self.conn.execute('CREATE INDEX IF NOT EXISTS idx_mix_track1 ON mix_compatibility(track1_id)')
         self.conn.execute('CREATE INDEX IF NOT EXISTS idx_mix_track2 ON mix_compatibility(track2_id)')
         self.conn.execute('CREATE INDEX IF NOT EXISTS idx_mix_score ON mix_compatibility(compatibility_score)')
         
+        # Backfill any NULL file_id values for compatibility
+        try:
+            self.conn.execute('UPDATE hamms_advanced SET file_id = track_id WHERE file_id IS NULL')
+        except Exception:
+            pass
         self.conn.commit()
     
     def calculate_extended_vector(self, track_data: Dict) -> np.ndarray:
@@ -169,10 +232,18 @@ class HAMMSAnalyzer:
         if cached is not None:
             return cached.copy()
 
-        # Core dimensions (7 original)
-        bpm = track_data.get('bpm', 120)
-        key = track_data.get('key', 'C')
-        energy = track_data.get('energy', 0.5)
+        # MixedInKey-aware normalization (treat professional data as technical truth if present)
+        if track_data.get('source') == 'mixedinkey' or track_data.get('INITIALKEY') or track_data.get('BPM'):
+            normalized = self._normalize_mik_from_track(track_data)
+            bpm = normalized.get('bpm', 120)
+            key = normalized.get('key', 'C')
+            energy = normalized.get('energy', 0.5)
+            track_data = {**track_data, **normalized}
+        else:
+            # Core dimensions (7 original)
+            bpm = track_data.get('bpm', 120)
+            key = track_data.get('key', 'C')
+            energy = track_data.get('energy', 0.5)
         danceability = track_data.get('danceability', 0.5)
         valence = track_data.get('valence', 0.5)
         acousticness = track_data.get('acousticness', 0.3)
@@ -216,6 +287,38 @@ class HAMMSAnalyzer:
         # Store in cache
         self._vector_cache_set(sig, vector)
         return vector
+
+    def _normalize_mik_from_track(self, td: Dict) -> Dict:
+        """Normalize MixedInKey fields from a generic track dict.
+        Returns {'bpm','key','camelot','energy','energy_level','source'}
+        """
+        try:
+            bpm = td.get('bpm') if isinstance(td.get('bpm'), (int, float)) else None
+            if bpm is None and td.get('BPM') is not None:
+                bpm = float(td.get('BPM'))
+            if bpm is not None:
+                if bpm < 60:
+                    bpm *= 2.0
+                elif bpm > 200:
+                    bpm /= 2.0
+            camelot = td.get('key_camelot') or td.get('INITIALKEY')
+            musical_key = self.CAMELOT_TO_KEY.get(camelot, td.get('key') or 'C') if camelot else (td.get('key') or 'C')
+            energy_mik = td.get('energy_mik') if td.get('energy_mik') is not None else td.get('ENERGYLEVEL')
+            try:
+                energy_level = int(energy_mik) if energy_mik is not None else None
+            except Exception:
+                energy_level = None
+            energy = (energy_level / 10.0) if energy_level is not None else td.get('energy', 0.5)
+            return {
+                'bpm': bpm if bpm is not None else 120.0,
+                'key': musical_key,
+                'camelot': camelot,
+                'energy': energy if energy is not None else 0.5,
+                'energy_level': energy_level,
+                'source': 'mixedinkey_validated'
+            }
+        except Exception:
+            return {}
     
     def camelot_to_numeric(self, key: str) -> float:
         """Convert key (standard or Camelot) to numeric position [0,1]."""
@@ -393,8 +496,16 @@ class HAMMSAnalyzer:
             Dictionary with compatibility scores and recommendations
         """
         # Extract key data
-        bpm1 = track1_data.get('bpm', track1_data.get('tempo', 120))
-        bpm2 = track2_data.get('bpm', track2_data.get('tempo', 120))
+        bpm1 = track1_data.get('bpm')
+        if bpm1 is None:
+            bpm1 = track1_data.get('tempo', 120)
+        if bpm1 is None:
+            bpm1 = 120
+        bpm2 = track2_data.get('bpm')
+        if bpm2 is None:
+            bpm2 = track2_data.get('tempo', 120)
+        if bpm2 is None:
+            bpm2 = 120
         key1 = track1_data.get('key') or track1_data.get('initial_key') or 'C'
         key2 = track2_data.get('key') or track2_data.get('initial_key') or 'C'
         # Prefer normalized [0,1] energy; fallback to energy_level (1-10)
@@ -491,10 +602,15 @@ class HAMMSAnalyzer:
         """Build a stable signature string for vector cache."""
         # Prefer an explicit identity first
         ident = td.get('id') or td.get('file_id') or td.get('file_path') or td.get('title')
+        # Robust energy handling: prefer normalized 'energy', else derive from 'energy_level', else 0.5
+        _e = td.get('energy')
+        if _e is None:
+            _el = td.get('energy_level')
+            _e = (float(_el) / 10.0) if _el is not None else 0.5
         keys = (
             td.get('bpm', 120),
             td.get('key') or td.get('initial_key') or 'C',
-            td.get('energy') if td.get('energy') is not None else (float(td.get('energy_level', 5)) / 10.0),
+            _e,
             td.get('danceability', 0.5),
             td.get('valence', 0.5),
             td.get('acousticness', 0.3),
@@ -510,7 +626,11 @@ class HAMMSAnalyzer:
             ident = td.get('id') or td.get('file_id') or td.get('file_path') or td.get('title')
             bpm = td.get('bpm', td.get('tempo', 120))
             key = td.get('key') or td.get('initial_key') or 'C'
-            energy = td.get('energy') if td.get('energy') is not None else (float(td.get('energy_level', 5)) / 10.0)
+            _e = td.get('energy')
+            if _e is None:
+                _el = td.get('energy_level')
+                _e = (float(_el) / 10.0) if _el is not None else 0.5
+            energy = _e
             return f"{ident}|{bpm}|{key}|{energy}"
         k1, k2 = k(a), k(b)
         return "::".join(sorted([k1, k2]))
@@ -666,7 +786,7 @@ class HAMMSAnalyzer:
         cursor = self.conn.execute('''
             SELECT t.*, h.vector_12d 
             FROM tracks t 
-            LEFT JOIN hamms_advanced h ON t.id = h.file_id
+            LEFT JOIN hamms_advanced h ON t.id = h.track_id
             WHERE t.duration IS NOT NULL
         ''')
         tracks = [dict(row) for row in cursor.fetchall()]
@@ -721,7 +841,12 @@ class HAMMSAnalyzer:
                 if track['id'] in used_tracks:
                     continue
                 
-                track_energy = track.get('energy_level', 5) / 10
+                # Use normalized energy if present; fallback to energy_level (1-10); else default 0.5
+                e = track.get('energy')
+                if e is None:
+                    el = track.get('energy_level')
+                    e = (float(el) / 10.0) if el is not None else 0.5
+                track_energy = float(e)
                 energy_diff = abs(track_energy - target_energy)
                 
                 # Consider harmonic compatibility with previous track
@@ -755,13 +880,14 @@ class HAMMSAnalyzer:
             with self.conn:
                 self.conn.execute('''
                 INSERT OR REPLACE INTO hamms_advanced (
-                    file_id, vector_12d, tempo_stability, 
+                    track_id, file_id, vector_12d, tempo_stability, 
                     harmonic_complexity, dynamic_range,
                     energy_curve, transition_points,
                     genre_cluster, ml_confidence
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (
                 track_id,
+                track_id,  # Also use as file_id for compatibility
                 vector_json,
                 metadata.get('tempo_stability', 0.7),
                 metadata.get('harmonic_complexity', 0.5),
@@ -813,7 +939,7 @@ class HAMMSAnalyzer:
         """
         try:
             cursor = self.conn.execute(
-                'SELECT vector_12d, tempo_stability, harmonic_complexity, dynamic_range, energy_curve, transition_points, genre_cluster, ml_confidence FROM hamms_advanced WHERE file_id = ?',
+                'SELECT vector_12d, tempo_stability, harmonic_complexity, dynamic_range, energy_curve, transition_points, genre_cluster, ml_confidence FROM hamms_advanced WHERE track_id = ?',
                 (track_id,)
             )
             row = cursor.fetchone()

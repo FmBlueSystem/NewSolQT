@@ -26,15 +26,10 @@ class MusicDatabase:
     def __init__(self, db_path=None):
         """Initialize database connection"""
         if db_path is None:
-            try:
-                db_dir = Path.home() / '.music_player_qt'
-                db_dir.mkdir(parents=True, exist_ok=True)
-                db_path = db_dir / 'music_library.db'
-            except Exception:
-                # Fallback to workspace-local directory in restricted environments
-                db_dir = Path.cwd() / '.music_player_qt'
-                db_dir.mkdir(parents=True, exist_ok=True)
-                db_path = db_dir / 'music_library.db'
+            # ALWAYS use local project directory - no other locations
+            import os
+            project_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            db_path = project_dir / 'music_library.db'
 
         self.db_path = db_path
         self.conn = None
@@ -44,260 +39,55 @@ class MusicDatabase:
         """Create database tables if they don't exist"""
         try:
             self.conn = sqlite3.connect(str(self.db_path))
-        except Exception:
-            # Fallback to in-memory database if file is not writable
-            self.db_path = ':memory:'
-            self.conn = sqlite3.connect(':memory:')
-        self.conn.row_factory = sqlite3.Row
-        # Improve concurrency and durability
-        try:
-            self.conn.execute('PRAGMA journal_mode=WAL')
-            self.conn.execute('PRAGMA synchronous=NORMAL')
-            self.conn.execute('PRAGMA busy_timeout=3000')
-            self.conn.execute('PRAGMA foreign_keys=ON')
-        except sqlite3.Error:
-            pass
-        
-        # Create tracks table with HAMMS v3.0 fields
-        try:
-            self.conn.execute('''
-            CREATE TABLE IF NOT EXISTS tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_path TEXT UNIQUE NOT NULL,
-                
-                -- Basic metadata
-                title TEXT,
-                artist TEXT,
-                album TEXT,
-                album_artist TEXT,
-                genre TEXT,
-                year INTEGER,
-                track_number INTEGER,
-                total_tracks INTEGER,
-                disc_number INTEGER,
-                total_discs INTEGER,
-                
-                -- DJ/Production metadata
-                bpm REAL,
-                initial_key TEXT,
-                key_data TEXT,
-                energy_data TEXT,
-                energy_level INTEGER,
-                cuepoints TEXT,
-                comment TEXT,
-                
-                -- Audio properties
-                duration REAL,
-                bitrate INTEGER,
-                sample_rate INTEGER,
-                channels INTEGER,
-                codec TEXT,
-                file_size INTEGER,
-                
-                -- System and statistics
-                date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_modified TIMESTAMP,
-                last_played TIMESTAMP,
-                play_count INTEGER DEFAULT 0,
-                skip_count INTEGER DEFAULT 0,
-                rating INTEGER DEFAULT 0,
-                
-                -- Artwork
-                artwork_path TEXT,
-                artwork_data BLOB,
-                artwork_type TEXT,
-                
-                -- Credits
-                composer TEXT,
-                performer TEXT,
-                copyright TEXT,
-                publisher TEXT,
-                label TEXT,
-                
-                -- Identifiers
-                isrc TEXT,
-                barcode TEXT,
-                musicbrainz_trackid TEXT,
-                url TEXT,
-                
-                -- Lyrics
-                lyrics TEXT,
-                unsynced_lyrics TEXT
-            )
-        ''')
-        
-            # Create playlists table
-            self.conn.execute('''
-            CREATE TABLE IF NOT EXISTS playlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT UNIQUE NOT NULL,
-                description TEXT,
-                created_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                modified_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                artwork_path TEXT
-            )
-        ''')
-        
-            # Create playlist_tracks table (many-to-many relationship)
-            self.conn.execute('''
-            CREATE TABLE IF NOT EXISTS playlist_tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                playlist_id INTEGER NOT NULL,
-                track_id INTEGER NOT NULL,
-                position INTEGER NOT NULL,
-                added_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (playlist_id) REFERENCES playlists (id) ON DELETE CASCADE,
-                FOREIGN KEY (track_id) REFERENCES tracks (id) ON DELETE CASCADE,
-                UNIQUE(playlist_id, track_id)
-            )
-        ''')
-        
-            # Create artists table
-            self.conn.execute('''
-            CREATE TABLE IF NOT EXISTS artists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT UNIQUE NOT NULL,
-                bio TEXT,
-                image_path TEXT,
-                created_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
-            # Create albums table
-            self.conn.execute('''
-            CREATE TABLE IF NOT EXISTS albums (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT,
-                year INTEGER,
-                genre TEXT,
-                artwork_path TEXT,
-                created_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(title, artist)
-            )
-        ''')
-        
-            # Create indices for better performance
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks(title)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_artist_title ON tracks(artist, title)')
-
-            self.conn.commit()
-        except sqlite3.Error:
-            # Reconnect to in-memory DB and retry schema creation
-            try:
-                self.conn.close()
-            except Exception:
-                pass
-            self.db_path = ':memory:'
-            self.conn = sqlite3.connect(':memory:')
+            # Enable row factory to get dict-like access
             self.conn.row_factory = sqlite3.Row
-            # Minimal schema for tests
-            self.conn.execute('''
+        except Exception:
+            # No fallback - require writable database
+            raise
+        
+        # Core tracks table (required by the whole app)
+        self.conn.execute('''
                 CREATE TABLE IF NOT EXISTS tracks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    file_path TEXT UNIQUE NOT NULL
-                )
-            ''')
-            self.conn.commit()
-
-        # Ensure optional audio feature columns exist for analyzer updates
-        self._ensure_track_feature_columns()
-        
-        # Ensure additional schema elements from Documento Maestro
-        self._ensure_additional_schema()
-    
-    def _ensure_additional_schema(self):
-        """Ensure additional schema elements exist (idempotent)."""
-        try:
-            # Check and add camelot_key column to tracks if missing
-            cursor = self.conn.execute('PRAGMA table_info(tracks)')
-            existing_cols = {row[1] for row in cursor.fetchall()}
-            
-            if 'camelot_key' not in existing_cols:
-                self.conn.execute('ALTER TABLE tracks ADD COLUMN camelot_key TEXT')
-                logger.info("Added camelot_key column to tracks table")
-            
-            # Create indices for tracks
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_camelot ON tracks(camelot_key)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_tracks_bpm ON tracks(bpm)')
-            
-            # Create ai_analysis table
-            self.conn.execute('''
-                CREATE TABLE IF NOT EXISTS ai_analysis (
-                    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                    file_path TEXT UNIQUE NOT NULL,
+                    title TEXT,
+                    artist TEXT,
+                    album TEXT,
+                    album_artist TEXT,
                     genre TEXT,
-                    subgenre TEXT,
-                    mood TEXT,
-                    era TEXT,
-                    year_estimate INTEGER,
-                    tags TEXT,
-                    structure TEXT,
-                    quality_metrics TEXT,
-                    similar_tracks TEXT,
-                    ai_version TEXT,
-                    analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    year INTEGER,
+                    track_number INTEGER,
+                    duration REAL,
+                    bitrate INTEGER,
+                    sample_rate INTEGER,
+                    file_size INTEGER,
+                    artwork_path TEXT,
+                    artwork_data BLOB,
+                    bpm REAL,
+                    initial_key TEXT,
+                    energy_level INTEGER,
+                    isrc TEXT,
+                    release_date TEXT,
+                    camelot_key TEXT,
+                    -- Analyzer feature columns
+                    danceability REAL,
+                    valence REAL,
+                    acousticness REAL,
+                    instrumentalness REAL,
+                    tempo_stability REAL,
+                    -- Metadata/viewer auxiliary columns
+                    comment TEXT,
+                    label TEXT,
+                    date_added TEXT DEFAULT CURRENT_TIMESTAMP,
+                    file_modified TEXT,
+                    play_count INTEGER DEFAULT 0,
+                    rating INTEGER DEFAULT 0,
+                    last_modified TEXT
                 )
-            ''')
-            
-            # Create indices for ai_analysis
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_genre ON ai_analysis(genre)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_mood ON ai_analysis(mood)')
-            
-            # Check and add transition_score column to playlist_tracks if missing
-            cursor = self.conn.execute('PRAGMA table_info(playlist_tracks)')
-            existing_cols = {row[1] for row in cursor.fetchall()}
-            
-            if 'transition_score' not in existing_cols:
-                self.conn.execute('ALTER TABLE playlist_tracks ADD COLUMN transition_score REAL')
-                logger.info("Added transition_score column to playlist_tracks table")
-            
-            # Create unique index for playlist position
-            self.conn.execute('''
-                CREATE UNIQUE INDEX IF NOT EXISTS uniq_playlist_pos 
-                ON playlist_tracks(playlist_id, position)
-            ''')
-            
-            # Check if user_preferences exists with old schema
-            cursor = self.conn.execute('PRAGMA table_info(user_preferences)')
-            existing_cols = {row[1] for row in cursor.fetchall()}
-            
-            if existing_cols and 'key' in existing_cols:
-                # Old schema exists, need to migrate
-                logger.info("Migrating user_preferences table to new schema")
-                
-                # Backup existing data
-                cursor = self.conn.execute('SELECT * FROM user_preferences')
-                old_data = cursor.fetchall()
-                
-                # Drop old table
-                self.conn.execute('DROP TABLE user_preferences')
-                
-                # Create new table with correct schema
-                self.conn.execute('''
-                    CREATE TABLE user_preferences (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        preference_type TEXT UNIQUE NOT NULL,
-                        preference_data TEXT,
-                        created_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    )
-                ''')
-                
-                # Migrate old data if any (convert key->preference_type, value->preference_data)
-                for row in old_data:
-                    try:
-                        # Assuming row has: id, key, value, created_date, modified_date
-                        self.conn.execute('''
-                            INSERT INTO user_preferences (preference_type, preference_data, created_date, updated_date)
-                            VALUES (?, ?, ?, ?)
-                        ''', (row[1], row[2], row[3], row[4]))
-                    except Exception as e:
-                        logger.warning(f"Could not migrate preference row: {e}")
-            else:
-                # Create user_preferences table with correct schema
-                self.conn.execute('''
+        ''')
+
+        # Create user_preferences table with correct schema
+        self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS user_preferences (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         preference_type TEXT UNIQUE NOT NULL,
@@ -305,10 +95,10 @@ class MusicDatabase:
                         created_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         updated_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
-                ''')
-            
-            # Create loudness_analysis table
-            self.conn.execute('''
+        ''')
+        
+        # Create loudness_analysis table
+        self.conn.execute('''
                 CREATE TABLE IF NOT EXISTS loudness_analysis (
                     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
                     integrated_loudness REAL,
@@ -317,13 +107,13 @@ class MusicDatabase:
                     dynamic_range REAL,
                     analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
-            ''')
-            
-            # Create index for faster lookups
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_loudness_track ON loudness_analysis(track_id)')
-            
-            # Create similar_tracks table
-            self.conn.execute('''
+        ''')
+        
+        # Create index for faster lookups
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_loudness_track ON loudness_analysis(track_id)')
+        
+        # Create similar_tracks table
+        self.conn.execute('''
                 CREATE TABLE IF NOT EXISTS similar_tracks (
                     track_id INTEGER,
                     similar_id INTEGER,
@@ -333,30 +123,35 @@ class MusicDatabase:
                     FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE,
                     FOREIGN KEY (similar_id) REFERENCES tracks(id) ON DELETE CASCADE
                 )
-            ''')
-            
-            # Create indices for similar_tracks
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_similar_track ON similar_tracks(track_id)')
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_similar_distance ON similar_tracks(track_id, distance)')
-            
-            # Create track_clusters table
-            self.conn.execute('''
+        ''')
+        
+        # Create indices for similar_tracks
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_similar_track ON similar_tracks(track_id)')
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_similar_distance ON similar_tracks(track_id, distance)')
+        
+        # Create track_clusters table
+        self.conn.execute('''
                 CREATE TABLE IF NOT EXISTS track_clusters (
                     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
                     cluster_id INTEGER,
                     confidence REAL,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
-            ''')
-            
-            # Create index for cluster lookups
-            self.conn.execute('CREATE INDEX IF NOT EXISTS idx_cluster_id ON track_clusters(cluster_id)')
-            
-            self.conn.commit()
-            logger.info("Additional schema elements ensured")
-            
-        except sqlite3.Error as e:
-            logger.error(f"Error ensuring additional schema: {e}")
+        ''')
+        
+        # Create index for cluster lookups
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_cluster_id ON track_clusters(cluster_id)')
+        
+        # Ensure feature/compat columns on tracks
+        self._ensure_track_feature_columns()
+        self._ensure_compatibility_columns()
+
+        # Ensure AI analysis table used by enrichment and Metadata Viewer
+        self._ensure_ai_analysis_table()
+
+        self.conn.commit()
+        logger.info("Additional schema elements ensured")
+
     
     def clear_database(self):
         """Clear all data from database (keeps structure)"""
@@ -398,6 +193,87 @@ class MusicDatabase:
             self.conn.commit()
         except sqlite3.Error as e:
             logger.error(f"Error ensuring feature columns: {e}")
+
+    def _ensure_compatibility_columns(self):
+        """Ensure legacy columns exist to avoid UI query failures (idempotent)."""
+        try:
+            cur = self.conn.execute('PRAGMA table_info(tracks)')
+            cols = {row[1] for row in cur.fetchall()}
+            # Columns that some views expect
+            desired = [
+                ('comment', 'TEXT'),
+                ('label', 'TEXT'),
+                ('date_added', 'TEXT DEFAULT CURRENT_TIMESTAMP'),
+                ('file_modified', 'TEXT'),
+                ('play_count', 'INTEGER DEFAULT 0'),
+                ('rating', 'INTEGER DEFAULT 0'),
+                ('last_modified', 'TEXT')
+            ]
+            for name, decl in desired:
+                if name not in cols:
+                    try:
+                        self.conn.execute(f'ALTER TABLE tracks ADD COLUMN {name} {decl}')
+                    except Exception:
+                        pass
+            # Backfill last_modified from file_modified if present
+            try:
+                self.conn.execute('UPDATE tracks SET last_modified = COALESCE(last_modified, file_modified)')
+            except Exception:
+                pass
+            self.conn.commit()
+        except Exception as e:
+            logger.debug(f"Compat column ensure skipped: {e}")
+
+    def _ensure_ai_analysis_table(self):
+        """Create ai_analysis table if missing with a superset of expected columns.
+
+        Columns cover all current readers:
+        - Metadata Viewer (genre, subgenre, mood, era, year_estimate, tags, ai_version, analysis_date)
+        - Enrichment storage (quality_metrics, context_tags, language, explicit, structure, etc.)
+        """
+        try:
+            self.conn.execute('''
+                CREATE TABLE IF NOT EXISTS ai_analysis (
+                    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                    genre TEXT,
+                    subgenre TEXT,
+                    mood TEXT,
+                    energy_profile TEXT,
+                    structure TEXT,
+                    lyrics_context TEXT,
+                    similar_tracks TEXT,
+                    analysis_date TEXT,
+                    ai_version TEXT,
+                    language TEXT,
+                    explicit INTEGER,
+                    era TEXT,
+                    year_estimate INTEGER,
+                    tags TEXT,
+                    quality_metrics TEXT,
+                    context_tags TEXT,
+                    temporal_validation TEXT,
+                    hamms_validation TEXT
+                )
+            ''')
+            # Helpful index for queries by era or genre if needed (safe if duplicates)
+            try:
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_genre ON ai_analysis(genre)')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ai_date ON ai_analysis(analysis_date)')
+            except Exception:
+                pass
+
+            # Migration: ensure temporal_validation column exists
+            try:
+                cur = self.conn.execute('PRAGMA table_info(ai_analysis)')
+                cols = {row[1] for row in cur.fetchall()}
+                if 'temporal_validation' not in cols:
+                    self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN temporal_validation TEXT')
+                if 'hamms_validation' not in cols:
+                    self.conn.execute('ALTER TABLE ai_analysis ADD COLUMN hamms_validation TEXT')
+            except Exception:
+                pass
+        except Exception as e:
+            logger.error(f"Error ensuring ai_analysis table: {e}")
     
     def add_track(self, track_data):
         """Add a track to the database"""
@@ -982,7 +858,7 @@ class MusicDatabase:
             
             # Check if hamms_advanced row exists
             existing = self.conn.execute(
-                'SELECT file_id FROM hamms_advanced WHERE file_id = ?',
+                'SELECT track_id FROM hamms_advanced WHERE track_id = ?',
                 (track_id,)
             ).fetchone()
             
@@ -991,12 +867,12 @@ class MusicDatabase:
                 self.conn.execute('''
                     UPDATE hamms_advanced
                     SET energy_curve = ?, transition_points = ?
-                    WHERE file_id = ?
+                    WHERE track_id = ?
                 ''', (energy_json, transition_json, track_id))
             else:
                 # Insert new row
                 self.conn.execute('''
-                    INSERT INTO hamms_advanced (file_id, energy_curve, transition_points)
+                    INSERT INTO hamms_advanced (track_id, energy_curve, transition_points)
                     VALUES (?, ?, ?)
                 ''', (track_id, energy_json, transition_json))
             

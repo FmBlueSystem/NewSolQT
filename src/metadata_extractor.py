@@ -17,6 +17,108 @@ import base64
 class MetadataExtractor:
     """Extract metadata and artwork from audio files"""
     
+    # --------- Lightweight scanning and basic extraction (no writes) ---------
+    
+    @staticmethod
+    def list_audio_files(paths, recursive: bool = True):
+        """Yield audio file paths under the given path(s).
+        Uses SUPPORTED_AUDIO_EXTS when available; otherwise common defaults.
+        """
+        try:
+            from utils.constants import SUPPORTED_AUDIO_EXTS
+            exts = set(SUPPORTED_AUDIO_EXTS)
+        except Exception:
+            exts = {'.mp3', '.flac', '.m4a', '.mp4', '.wav', '.aiff', '.aif', '.ogg'}
+        if isinstance(paths, (str, Path)):
+            paths = [paths]
+        for p in paths:
+            p = Path(p)
+            if not p.exists():
+                continue
+            if p.is_file():
+                if p.suffix.lower() in exts:
+                    yield str(p)
+                continue
+            # Directory
+            if recursive:
+                it = p.rglob('*')
+            else:
+                it = p.glob('*')
+            for f in it:
+                if f.is_file() and f.suffix.lower() in exts:
+                    yield str(f)
+
+    @staticmethod
+    def compute_file_hash(file_path: str, method: str = 'sha1', chunk_size: int = 1024 * 1024) -> str:
+        """Compute a reproducible hash from the file contents for duplicate detection.
+        Reads the file in chunks (never loads entire file into memory).
+        """
+        import hashlib
+        h = hashlib.sha1() if method.lower() == 'sha1' else hashlib.md5()
+        with open(file_path, 'rb') as fh:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest()
+
+    @staticmethod
+    def extract_basic_metadata(file_path: str, with_fingerprint: bool = False) -> dict:
+        """Minimal, read‑only metadata for import pipelines.
+        Returns a small dict without modifying files:
+        {title, artist, album, year, duration, filepath[, file_hash][, audio_fingerprint]}
+        """
+        # Start with defaults
+        basic = {
+            'title': None,
+            'artist': None,
+            'album': None,
+            'year': None,
+            'duration': None,
+            'filepath': file_path,
+        }
+        try:
+            from mutagen import File as MFile
+            af = MFile(file_path)
+            if af is not None:
+                # Title/Artist/Album
+                basic['title'] = MetadataExtractor._get_tag(af, ['TIT2', 'Title', '\xa9nam'])
+                basic['artist'] = MetadataExtractor._get_tag(af, ['TPE1', 'Artist', '\xa9ART'])
+                basic['album'] = MetadataExtractor._get_tag(af, ['TALB', 'Album', '\xa9alb'])
+                # Year/Date
+                yr = MetadataExtractor._get_tag(af, ['TDRC', 'Date', '\xa9day'])
+                if yr:
+                    try:
+                        basic['year'] = int(str(yr)[:4])
+                    except Exception:
+                        basic['year'] = None
+                # Duration
+                if hasattr(af, 'info') and hasattr(af.info, 'length'):
+                    basic['duration'] = float(af.info.length)
+        except Exception:
+            # Keep minimal if mutagen fails; do not raise here (import step may continue to validation)
+            pass
+        # Optional hashes/fingerprints
+        if with_fingerprint:
+            try:
+                basic['file_hash'] = MetadataExtractor.compute_file_hash(file_path)
+            except Exception:
+                basic['file_hash'] = None
+            # Try audio fingerprint if available (non-fatal)
+            try:
+                from ai_analysis.audio_fingerprint import AudioFingerprint
+                fp = AudioFingerprint().identify_file(file_path)
+                # store a short summary only
+                basic['audio_fingerprint'] = {
+                    'duration': fp.get('duration'),
+                    'md5': fp.get('md5') or fp.get('acoustid'),
+                    'confidence': fp.get('confidence')
+                }
+            except Exception:
+                pass
+        return basic
+    
     @staticmethod
     def extract_metadata(file_path, with_pixmap: bool = True):
         """
@@ -41,22 +143,54 @@ class MetadataExtractor:
             'artwork_pixmap': None
         }
         
-        # Try to import mutagen for metadata extraction
+        # Require mutagen for metadata extraction
         try:
             from mutagen import File
             from mutagen.id3 import ID3, APIC
             from mutagen.mp4 import MP4
             from mutagen.flac import FLAC
-            
+        except ImportError:
+            raise ImportError("mutagen is required for metadata extraction. Please install it.")
+
+        try:
             audio_file = File(file_path)
-            
             if audio_file is not None:
                 # Extract common metadata
                 metadata['title'] = MetadataExtractor._get_tag(audio_file, ['TIT2', 'Title', '\xa9nam'])
                 metadata['artist'] = MetadataExtractor._get_tag(audio_file, ['TPE1', 'Artist', '\xa9ART'])
                 metadata['album'] = MetadataExtractor._get_tag(audio_file, ['TALB', 'Album', '\xa9alb'])
                 metadata['album_artist'] = MetadataExtractor._get_tag(audio_file, ['TPE2', 'AlbumArtist', 'aART'])
-                metadata['genre'] = MetadataExtractor._get_tag(audio_file, ['TCON', 'Genre', '\xa9gen'])
+                # Genre across containers (ID3, MP4, Vorbis/FLAC). Include common alternates like STYLE
+                metadata['genre'] = MetadataExtractor._get_tag(
+                    audio_file,
+                    [
+                        'TCON',          # ID3
+                        'Genre',         # Generic/titlecase
+                        'GENRE', 'genre',# Vorbis/FLAC variations
+                        '\xa9gen',       # MP4 iTunes atom
+                        'STYLE', 'Style' # Some rippers/taggers use STYLE
+                    ]
+                )
+
+                # Normalize/complete genre (handle MP4 'gnre' numeric codes and ID3 numeric styles)
+                metadata['genre'] = MetadataExtractor._normalize_genre(metadata.get('genre'), audio_file, file_path)
+                
+                # Extract COMMENT field (often contains key and energy from MixedInKey)
+                comment = MetadataExtractor._get_tag(audio_file, ['COMM', 'Comment', 'COMMENT', '\xa9cmt'])
+                if comment:
+                    metadata['comment'] = str(comment)
+                    # Try to parse key and energy from comment (e.g., "12A - Energy 4")
+                    import re
+                    key_pattern = r'([0-9]{1,2}[AB])'
+                    energy_pattern = r'Energy\s+([0-9]{1,2})'
+                    
+                    key_match = re.search(key_pattern, str(comment))
+                    if key_match:
+                        metadata['comment_key'] = key_match.group(1)
+                    
+                    energy_match = re.search(energy_pattern, str(comment), re.IGNORECASE)
+                    if energy_match:
+                        metadata['comment_energy'] = int(energy_match.group(1))
                 
                 # Extract date/year (preserve full date if present)
                 year = MetadataExtractor._get_tag(audio_file, ['TDRC', 'Date', '\xa9day'])
@@ -173,45 +307,75 @@ class MetadataExtractor:
                     if with_pixmap:
                         metadata['artwork_pixmap'] = MetadataExtractor._bytes_to_pixmap(artwork_data)
                 else:
-                    # Try to find external artwork in the same folder
-                    ext_bytes = MetadataExtractor._find_external_artwork(file_path)
-                    if ext_bytes:
-                        logger.debug(f"Using external artwork next to file: {Path(file_path).parent}")
-                        metadata['artwork_data'] = ext_bytes
-                        if with_pixmap:
-                            metadata['artwork_pixmap'] = MetadataExtractor._bytes_to_pixmap(ext_bytes)
-                    else:
-                        # Fallback to bundled artwork if available
-                        fb = MetadataExtractor._fallback_artwork_bytes()
-                        if fb:
-                            logger.debug("Using bundled fallback artwork")
-                            metadata['artwork_data'] = fb
-                            if with_pixmap:
-                                metadata['artwork_pixmap'] = MetadataExtractor._bytes_to_pixmap(fb)
+                    # No external/bundled artwork fallbacks in strict mode
+                    pass
         
         except ImportError:
-            # Mutagen not installed, use filename parsing
-            pass
+            # Already handled above
+            raise
         except Exception as e:
             logger.error(f"Error extracting metadata: {e}", exc_info=True)
-        
-        # Fallback to filename parsing if no metadata
-        if not metadata['title'] or not metadata['artist']:
-            filename = Path(file_path).stem
-            if ' - ' in filename:
-                parts = filename.split(' - ', 1)
-                metadata['artist'] = metadata['artist'] or parts[0].strip()
-                metadata['title'] = metadata['title'] or parts[1].strip()
-            else:
-                metadata['title'] = metadata['title'] or filename
-                metadata['artist'] = metadata['artist'] or 'Unknown Artist'
+            raise
         
         # Set defaults
-        metadata['title'] = metadata['title'] or Path(file_path).stem
-        metadata['artist'] = metadata['artist'] or 'Unknown Artist'
-        metadata['album'] = metadata['album'] or 'Unknown Album'
+        # No title/artist fallbacks — leave as None to force visibility of missing tags
         
         return metadata
+
+    # Common ID3v1/MP4 genre code mapping (subset; extend as needed)
+    _ID3_V1_GENRES = {
+        1: 'Blues', 2: 'Classic Rock', 3: 'Country', 4: 'Dance', 5: 'Disco',
+        6: 'Funk', 7: 'Grunge', 8: 'Hip-Hop', 9: 'Jazz', 10: 'Metal',
+        11: 'New Age', 12: 'Oldies', 13: 'Other', 14: 'Pop', 15: 'R&B',
+        16: 'Rap', 17: 'Reggae', 18: 'Rock', 19: 'Techno', 20: 'Industrial',
+        21: 'Alternative', 22: 'Ska', 23: 'Death Metal', 24: 'Pranks', 25: 'Soundtrack',
+        26: 'Euro-Techno', 27: 'Ambient', 28: 'Trip-Hop', 29: 'Vocal', 30: 'Jazz+Funk',
+        31: 'Fusion', 32: 'Trance', 33: 'Classical', 34: 'Instrumental', 35: 'Acid',
+        36: 'House', 37: 'Game', 38: 'Sound Clip', 39: 'Gospel', 40: 'Noise',
+        41: 'AlternRock', 42: 'Bass', 43: 'Soul', 44: 'Punk', 45: 'Space',
+        46: 'Meditative', 47: 'Instrumental Pop', 48: 'Instrumental Rock', 49: 'Ethnic', 50: 'Gothic',
+        51: 'Darkwave', 52: 'Techno-Industrial', 53: 'Electronic', 54: 'Pop-Folk', 55: 'Eurodance',
+        56: 'Dream', 57: 'Southern Rock', 58: 'Comedy', 59: 'Cult', 60: 'Gangsta',
+        61: 'Top 40', 62: 'Christian Rap', 63: 'Pop/Funk', 64: 'Jungle', 65: 'Native American',
+        66: 'Cabaret', 67: 'New Wave', 68: 'Psychadelic', 69: 'Rave', 70: 'Showtunes',
+        71: 'Trailer', 72: 'Lo-Fi', 73: 'Tribal', 74: 'Acid Punk', 75: 'Acid Jazz',
+        76: 'Polka', 77: 'Retro', 78: 'Musical', 79: 'Rock & Roll', 80: 'Hard Rock'
+    }
+
+    @staticmethod
+    def _normalize_genre(genre_value, audio_file, file_path: str):
+        """Normalize/derive genre from various tag formats.
+
+        - MP4/M4A: 'gnre' numeric code -> human-readable.
+        - ID3 TCON: handles values like '(17)' or '17'.
+        """
+        try:
+            import re
+            # If we already have a clear text genre, try to clean numeric encodings
+            if genre_value:
+                g = str(genre_value).strip()
+                m = re.fullmatch(r"\((\d+)\)", g) or re.fullmatch(r"(\d+)", g)
+                if m:
+                    try:
+                        code = int(m.group(1))
+                        return MetadataExtractor._ID3_V1_GENRES.get(code, g)
+                    except Exception:
+                        return g
+                return g
+
+            # No genre yet — try MP4 'gnre' numeric code
+            if file_path.lower().endswith(('.m4a', '.mp4')):
+                try:
+                    raw = audio_file.get('gnre') if hasattr(audio_file, 'get') else None
+                    if isinstance(raw, list) and raw:
+                        code = raw[0]
+                        if isinstance(code, (int,)):
+                            return MetadataExtractor._ID3_V1_GENRES.get(code)
+                except Exception:
+                    pass
+            return None
+        except Exception:
+            return genre_value
     
     @staticmethod
     def _get_tag(audio_file, tag_names):
@@ -324,34 +488,7 @@ class MetadataExtractor:
         except Exception:
             return None
 
-    @staticmethod
-    def _fallback_artwork_bytes():
-        """Try to load a bundled fallback artwork image from resources.
-        Returns bytes or None if not found.
-        """
-        try:
-            # Look in common resource locations relative to this file
-            here = Path(__file__).resolve()
-            res = here.parents[1] / 'resources'
-            candidates = [
-                res / 'fallback_artwork.png',
-                res / 'images' / 'fallback_artwork.png',
-                res / 'images' / 'default-album.png',
-                res / 'images' / 'default_album.png',
-                res / 'images' / 'default.png',
-            ]
-            for p in candidates:
-                if p.exists():
-                    return p.read_bytes()
-            # As a last resort, pick any PNG in resources/images
-            img_dir = res / 'images'
-            if img_dir.exists():
-                for p in img_dir.iterdir():
-                    if p.suffix.lower() == '.png' and p.is_file():
-                        return p.read_bytes()
-        except Exception:
-            pass
-        return None
+    
 
     @staticmethod
     def extract_embedded_artwork(file_path: str):
