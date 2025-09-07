@@ -1,25 +1,21 @@
 """
-HAMMS V4 - Advanced LLM-Powered Music Analysis System
+HAMMS V4 - 15-Dimensional Extension
 
-This module extends HAMMS V3 with semantic analysis capabilities using
-Large Language Models (Claude/OpenAI) for dimensions 13-15.
+High-Accuracy Music Matching System v4.0
+Extends HAMMS from 12D to 15D with semantic dimensions.
 """
 
-from .llm_integration.claude_analyzer import ClaudeAnalyzer
-from .llm_integration.openai_analyzer import OpenAIAnalyzer
-from .llm_integration.cache_manager import CacheManager
-from .llm_integration.cost_monitor import CostMonitor
-from .semantic.sentiment_analyzer import SentimentAnalyzer
-from .semantic.structure_analyzer import StructureAnalyzer
-from .semantic.cultural_analyzer import CulturalAnalyzer
+from .semantic_analyzer import SemanticAnalyzer
+from .weight_manager import WeightManager
+from .dimension_13_sentiment import LyricalSentimentAnalyzer
+from .dimension_14_structure import StructuralComplexityAnalyzer
+from .dimension_15_cultural import CulturalContextAnalyzer
 
 __version__ = "4.0.0"
 __all__ = [
-    "ClaudeAnalyzer",
-    "OpenAIAnalyzer",
-    "CacheManager",
-    "CostMonitor",
-    "SentimentAnalyzer",
-    "StructureAnalyzer",
-    "CulturalAnalyzer",
+    "SemanticAnalyzer",
+    "WeightManager",
+    "LyricalSentimentAnalyzer",
+    "StructuralComplexityAnalyzer",
+    "CulturalContextAnalyzer"
 ]
